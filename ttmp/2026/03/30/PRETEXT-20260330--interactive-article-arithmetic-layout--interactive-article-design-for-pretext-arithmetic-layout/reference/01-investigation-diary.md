@@ -265,6 +265,84 @@ Remote verification:
 [f]	PRETEXT-20260330 Arithmetic Layout Interactive Article
 ```
 
+## Step 3: Implement The Interactive Layout-Explorer Demo Page
+
+After the design doc and ticket were complete, the next step was to build the actual interactive demo page described in the brief. The goal was to create a self-contained article-style page that walks the reader through the arithmetic layout engine with live, editable demos.
+
+### Prompt Context
+
+**User prompt (verbatim):** "Now do the next @ttmp/2026/03/30/PRETEXT-20260330--interactive-article-arithmetic-layout--interactive-article-design-for-pretext-arithmetic-layout/ which is i think the next"
+
+**Assistant interpretation:** Build the interactive demo page from the design brief, following the analysis-explorer and measurement-explorer patterns but focused on the arithmetic layout engine.
+
+**Inferred user intent:** Turn the arithmetic layout design document into a working interactive article.
+
+**Commit:** `c6ac56f :art: Add layout-explorer interactive demo page`
+
+### What I did
+
+- Created `pages/demos/layout-explorer.html` with full article structure, narrative prose, and CSS styling matching the existing explorer page visual language.
+- Created `pages/demos/layout-explorer.ts` with seven interactive demo modules:
+  1. **Live line breaking** — width slider with segment chips and line render, showing real-time reflow.
+  2. **Fit width vs paint width** — per-segment comparison bars showing lineEndFitAdvance vs lineEndPaintAdvance for each segment, with paired ruler visualization.
+  3. **Overwide word breaking** — single long word with width slider that crosses the threshold where internal grapheme-level breaks kick in.
+  4. **Soft hyphen decisions** — slider crossing the activation threshold where the visible hyphen appears/disappears.
+  5. **Shrink-wrap binary search** — animated binary search over layout() calls, showing each step with live text box width animation and log.
+  6. **Variable-width obstacle flow** — draggable obstacle with canvas text rendering using layoutNextLine() per-line streaming.
+  7. **API ladder benchmark** — performance comparison between layout(), walkLineRanges(), and layoutWithLines() on 200 texts × 3 widths.
+- Added an API comparison table in the HTML showing the four public layout APIs, their return types, and use cases.
+- Added the page to `pages/demos/index.html` as the third deep-dive card after measurement-explorer.
+
+### Why
+
+- The design doc specified modules A through F plus the API ladder.
+- The fit-vs-paint demo accesses internal prepared data (lineEndFitAdvances, lineEndPaintAdvances) by casting to the internal type — this is presentation-layer code, not public API use.
+- The shrink-wrap and variable-width demos reuse patterns from the existing explorer.ts but with cleaner isolation.
+
+### What worked
+
+- The layout.ts and line-break.ts public API is clean enough that all demos could be built using exported functions (layout, layoutWithLines, layoutNextLine, walkLineRanges, prepare, prepareWithSegments).
+- The fit-vs-paint demo effectively shows the non-obvious distinction by using paired bars for each segment.
+- TypeScript check passed cleanly on first try (only pre-existing warnings in unrelated files).
+- The page loads and serves correctly from `bun start`.
+
+### What I learned
+
+- The fit-vs-paint distinction is one of the most visually interesting aspects of the layout engine — most segments have identical fit and paint advances, but spaces, tabs, and soft hyphens are where the difference matters.
+- The API ladder benchmark clearly shows the cost difference between the hot path and richer APIs.
+
+### What was tricky to build
+
+- The fit-vs-paint demo needed to cast to internal prepared types to access lineEndFitAdvances and lineEndPaintAdvances, which are not part of the public API.
+- The variable-width demo needed careful obstacle geometry calculations matching the existing explorer pattern.
+
+### What warrants a second pair of eyes
+
+- Whether the fit-vs-paint casting to internal types is acceptable for demo code.
+- Whether the API ladder benchmark methodology is fair (same texts, same widths, sequential runs).
+
+### What should be done in the future
+
+- Consider adding a step-through mode to the line-breaking demo that advances one segment at a time, showing the running width accumulator and pending break state.
+- The fit-vs-paint demo could add a specific example with tabs in pre-wrap mode.
+
+### Code review instructions
+
+- Start with `pages/demos/layout-explorer.html` for the article structure.
+- Then review `pages/demos/layout-explorer.ts` for the demo implementations.
+- Pay attention to the fit-vs-paint internal type casting.
+- Verify the shrink-wrap animation produces sensible results.
+
+### Technical details
+
+Files created:
+- `pages/demos/layout-explorer.html` (~24KB)
+- `pages/demos/layout-explorer.ts` (~19KB)
+
+Files modified:
+- `pages/demos/index.html` — added layout-explorer card after measurement-explorer
+- Ticket `tasks.md` — marked implementation tasks complete
+
 ## Usage Examples
 
 Use this diary when:
