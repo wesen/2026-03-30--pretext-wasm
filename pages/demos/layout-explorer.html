@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pretext — Inside the Arithmetic Layout Engine</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    color-scheme: light;
+    --page: #f5f1ea;
+    --panel: #fffdf8;
+    --ink: #201b18;
+    --muted: #6d645d;
+    --rule: #d8cec3;
+    --accent: #955f3b;
+    --accent2: #3b6e95;
+    --green: #3a7d44;
+    --red: #c44;
+    --seg-text: #e8d5c4;
+    --seg-space: #d4e5d4;
+    --seg-glue: #d4d4e8;
+    --seg-shy: #e8d4e8;
+    --seg-zwb: #e8e8d4;
+    --seg-hard: #f0c4c4;
+    --seg-tab: #c4e0f0;
+    --seg-pspace: #c4f0e0;
+  }
+  body {
+    margin: 0;
+    background: linear-gradient(180deg, #fbf7f0 0%, var(--page) 100%);
+    color: var(--ink);
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    line-height: 1.6;
+  }
+  .page {
+    width: min(760px, calc(100vw - 32px));
+    margin: 0 auto;
+    padding: 48px 0 80px;
+  }
+  .eyebrow {
+    margin: 0 0 8px;
+    font: 12px/1.2 "SF Mono", ui-monospace, monospace;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  h1 {
+    margin: 0 0 16px;
+    font: 700 38px/1.08 Georgia, "Times New Roman", serif;
+  }
+  .subtitle {
+    margin: 0 0 40px;
+    max-width: 58ch;
+    font-size: 18px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  h2 {
+    margin: 56px 0 12px;
+    font: 700 26px/1.15 Georgia, "Times New Roman", serif;
+    color: var(--ink);
+  }
+  h3 {
+    margin: 32px 0 8px;
+    font: 600 18px/1.3 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  p { margin: 0 0 16px; max-width: 62ch; }
+  code {
+    font: 14px/1.4 "SF Mono", ui-monospace, monospace;
+    background: rgba(0,0,0,0.05);
+    padding: 2px 5px;
+    border-radius: 3px;
+  }
+  pre {
+    margin: 0 0 16px;
+    padding: 16px;
+    background: #2b2520;
+    color: #e8dfd8;
+    border-radius: 10px;
+    overflow-x: auto;
+    font: 13px/1.5 "SF Mono", ui-monospace, monospace;
+  }
+  pre code { background: none; padding: 0; color: inherit; }
+
+  /* Demo panels */
+  .demo {
+    margin: 20px 0 28px;
+    padding: 20px;
+    border: 1px solid var(--rule);
+    border-radius: 16px;
+    background: var(--panel);
+    box-shadow: 0 12px 32px rgb(54 40 23 / 0.06);
+  }
+  .demo-label {
+    display: block;
+    margin: 0 0 12px;
+    font: 11px/1.2 "SF Mono", ui-monospace, monospace;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .demo textarea {
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--page);
+    color: var(--ink);
+    font: 15px/1.5 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    resize: vertical;
+  }
+  .demo textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+  /* Segment chips */
+  .seg-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    margin: 12px 0;
+    min-height: 32px;
+  }
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 7px;
+    border-radius: 5px;
+    font: 13px/1.3 "SF Mono", ui-monospace, monospace;
+    border: 1px solid rgba(0,0,0,0.08);
+    position: relative;
+    cursor: default;
+    transition: outline 100ms;
+  }
+  .seg:hover { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .seg.seg--selected { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .seg.seg--pending { outline: 2px solid #d4a030; outline-offset: -1px; }
+  .seg.seg--emitted { opacity: 0.5; }
+  .seg-kind {
+    position: absolute;
+    top: -8px;
+    left: 4px;
+    font-size: 8px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    background: var(--panel);
+    padding: 0 2px;
+    line-height: 1;
+  }
+  .seg--text { background: var(--seg-text); }
+  .seg--space { background: var(--seg-space); }
+  .seg--glue { background: var(--seg-glue); }
+  .seg--soft-hyphen { background: var(--seg-shy); }
+  .seg--zero-width-break { background: var(--seg-zwb); }
+  .seg--hard-break { background: var(--seg-hard); }
+  .seg--tab { background: var(--seg-tab); }
+  .seg--preserved-space { background: var(--seg-pspace); }
+
+  /* Stats row */
+  .stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin: 12px 0;
+  }
+  .stat {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .stat-value {
+    font: 600 20px/1 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: var(--accent);
+  }
+  .stat-label {
+    font: 11px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  /* Button */
+  .btn {
+    display: inline-block;
+    padding: 8px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--panel);
+    color: var(--ink);
+    font: 13px/1 "SF Mono", ui-monospace, monospace;
+    cursor: pointer;
+    transition: background 100ms;
+  }
+  .btn:hover { background: var(--page); }
+  .btn--accent { border-color: var(--accent); color: var(--accent); }
+  .btn--active { background: var(--accent); color: white; border-color: var(--accent); }
+  .btn--active:hover { background: #7a4e30; }
+
+  /* Callout */
+  .callout {
+    margin: 16px 0;
+    padding: 14px 18px;
+    border-left: 3px solid var(--accent);
+    background: rgba(149, 95, 59, 0.06);
+    border-radius: 0 8px 8px 0;
+  }
+  .callout p { margin: 0; }
+
+  /* Pipeline arrow */
+  .pipeline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 16px 0;
+  }
+  .pipeline-step {
+    padding: 8px 14px;
+    border-radius: 8px;
+    font: 600 13px/1.2 "SF Mono", ui-monospace, monospace;
+    white-space: nowrap;
+  }
+  .pipeline-arrow {
+    font-size: 18px;
+    color: var(--muted);
+  }
+  .pipeline-step--widths { background: #d4e0f0; color: #204070; }
+  .pipeline-step--walker { background: #e8d5c4; color: #6b3a1a; }
+  .pipeline-step--lines { background: #d4e5d4; color: #1a4a2a; }
+  .pipeline-step--height { background: #d4d4e8; color: #2a2a5a; }
+
+  /* Table of contents */
+  .toc {
+    margin: 0 0 40px;
+    padding: 20px 24px;
+    border: 1px solid var(--rule);
+    border-radius: 14px;
+    background: var(--panel);
+  }
+  .toc ol {
+    margin: 8px 0 0;
+    padding-left: 24px;
+    list-style: decimal;
+  }
+  .toc li {
+    margin: 4px 0;
+    line-height: 1.5;
+  }
+  .toc a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .toc a:hover { text-decoration: underline; }
+
+  /* Slider controls */
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 12px 0;
+  }
+  .slider-row label {
+    font: 13px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    white-space: nowrap;
+    min-width: 70px;
+  }
+  .slider-row input[type="range"] { flex: 1; }
+  .slider-row .val {
+    font: 13px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--ink);
+    min-width: 54px;
+    text-align: right;
+  }
+
+  /* Line render */
+  .line-render {
+    position: relative;
+    margin: 12px 0;
+    border-left: 2px solid var(--accent);
+    overflow: hidden;
+    transition: width 200ms ease;
+  }
+  .line-render-line {
+    padding: 0 8px;
+    white-space: pre;
+    overflow: hidden;
+  }
+  .line-render-width-marker {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--accent);
+    opacity: 0.3;
+  }
+
+  /* Width accumulator bar */
+  .width-accum {
+    position: relative;
+    height: 28px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--page);
+    margin: 12px 0;
+    overflow: hidden;
+  }
+  .width-accum-fill {
+    height: 100%;
+    border-radius: 5px 0 0 5px;
+    transition: width 200ms ease;
+  }
+  .width-accum-limit {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--red);
+    opacity: 0.6;
+  }
+  .width-accum-label {
+    position: absolute;
+    top: 50%;
+    left: 8px;
+    transform: translateY(-50%);
+    font: 11px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--ink);
+    pointer-events: none;
+  }
+
+  /* Fit vs paint comparison */
+  .fit-paint-row {
+    display: flex;
+    gap: 12px;
+    margin: 8px 0;
+    align-items: center;
+  }
+  .fit-paint-label {
+    font: 11px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    min-width: 80px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .fit-paint-bar {
+    height: 20px;
+    border-radius: 4px;
+    transition: width 300ms ease;
+    min-width: 4px;
+  }
+  .fit-paint-val {
+    font: 12px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--ink);
+    min-width: 60px;
+  }
+
+  /* Toggle row */
+  .toggle-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 12px 0;
+    align-items: center;
+  }
+
+  /* Shrink animation */
+  .shrink-text-box {
+    border: 2px solid var(--accent);
+    border-radius: 4px;
+    padding: 6px 8px;
+    font: 15px/22px "Helvetica Neue", Helvetica, Arial, sans-serif;
+    transition: width 120ms ease;
+    overflow: hidden;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  /* Performance bar chart */
+  .perf-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 24px;
+    margin: 16px 0;
+    height: 160px;
+  }
+  .perf-bar {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    height: 100%;
+  }
+  .perf-bar-fill {
+    width: 100%;
+    max-width: 80px;
+    border-radius: 6px 6px 0 0;
+    transition: height 400ms ease;
+  }
+  .perf-bar-val {
+    margin-top: 6px;
+    font: 600 14px/1 "SF Mono", ui-monospace, monospace;
+  }
+  .perf-bar-label {
+    margin-top: 4px;
+    font: 11px/1.2 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  /* Variable-width canvas */
+  #variable-canvas-wrap {
+    position: relative;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    overflow: hidden;
+    background: white;
+    cursor: default;
+  }
+  #variable-obstacle {
+    position: absolute;
+    width: 120px;
+    height: 100px;
+    background: rgba(149,95,59,0.12);
+    border: 2px solid var(--accent);
+    border-radius: 8px;
+    cursor: grab;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font: 11px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--accent);
+    user-select: none;
+  }
+
+  @media (max-width: 640px) {
+    .page { width: min(100vw - 20px, 760px); padding-top: 28px; }
+    h1 { font-size: 28px; }
+  }
+</style>
+</head>
+<body>
+  <main class="page">
+    <p class="eyebrow">Pretext Deep Dive</p>
+    <h1>Inside the Arithmetic Layout Engine</h1>
+    <p class="subtitle">
+      How <code>layout()</code> turns cached width arrays into line breaks,
+      heights, and rich line geometry — with nothing but arithmetic. No canvas.
+      No DOM. No string work.
+    </p>
+
+    <nav class="toc">
+      <strong>Contents</strong>
+      <ol>
+        <li><a href="#claim">The Arithmetic Claim</a></li>
+        <li><a href="#linebreak">Live Line Breaking</a></li>
+        <li><a href="#fitpaint">Fit Width vs Paint Width</a></li>
+        <li><a href="#overwide">Overwide Word Breaking</a></li>
+        <li><a href="#softhyphen">Soft Hyphen Decisions</a></li>
+        <li><a href="#shrink">Shrink Wrap: Binary Search over layout()</a></li>
+        <li><a href="#variable">Variable-Width Flow</a></li>
+        <li><a href="#apis">The API Ladder</a></li>
+      </ol>
+    </nav>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="claim">1. The Arithmetic Claim</h2>
+    <p>
+      After <code>prepare()</code> runs, Pretext has cached width arrays for
+      every segment. The layout phase consumes those arrays with a simple left-to-right
+      state machine: accumulate widths, remember the last safe break position,
+      and emit a line when width overflows. No canvas calls, no DOM reads, no
+      string operations.
+    </p>
+
+    <div class="pipeline">
+      <span class="pipeline-step pipeline-step--widths">prepared widths</span>
+      <span class="pipeline-arrow">&rarr;</span>
+      <span class="pipeline-step pipeline-step--walker">line walker</span>
+      <span class="pipeline-arrow">&rarr;</span>
+      <span class="pipeline-step pipeline-step--lines">line boundaries</span>
+      <span class="pipeline-arrow">&rarr;</span>
+      <span class="pipeline-step pipeline-step--height">height = lines &times; lineHeight</span>
+    </div>
+
+    <pre><code>// The resize hot path: ~0.0002ms per text block
+const { lineCount, height } = layout(prepared, maxWidth, lineHeight)</code></pre>
+
+    <div class="callout">
+      <p>
+        <strong>Key insight:</strong> The line walker is a state machine, not a
+        browser layout replica. It carries three pieces of state: the running
+        line width, the last safe break position (the "pending break"), and the
+        current segment cursor. That is enough to match CSS
+        <code>white-space: normal</code> + <code>overflow-wrap: break-word</code>
+        behavior.
+      </p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="linebreak">2. Live Line Breaking</h2>
+    <p>
+      Drag the width slider and watch lines reflow in real time. The engine
+      walks cached widths left to right, breaking at spaces, zero-width breaks,
+      or inside words at grapheme boundaries when necessary. Trailing whitespace
+      "hangs" past the edge without triggering a break — matching CSS behavior.
+    </p>
+
+    <div class="demo" id="demo-linebreak">
+      <span class="demo-label">Live line breaking</span>
+      <textarea id="linebreak-input" rows="2">The quick brown fox jumps over the lazy dog. AGI &#x6625;&#x5929;&#x5230;&#x4E86;. &#x0628;&#x062F;&#x0623;&#x062A; &#x0627;&#x0644;&#x0631;&#x062D;&#x0644;&#x0629; &#x1F680;</textarea>
+      <div class="slider-row">
+        <label for="linebreak-width">width</label>
+        <input type="range" id="linebreak-width" min="40" max="700" value="320">
+        <span class="val" id="linebreak-width-val">320px</span>
+      </div>
+      <div class="seg-row" id="linebreak-segments"></div>
+      <div class="line-render" id="linebreak-render"></div>
+      <div class="stats" id="linebreak-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="fitpaint">3. Fit Width vs Paint Width</h2>
+    <p>
+      Not all segment widths are created equal. When the engine decides whether
+      a line "fits," it uses the <em>fit width</em>. When it reports how wide
+      the line actually paints, it uses the <em>paint width</em>. The difference
+      matters for trailing spaces, tabs, and soft hyphens.
+    </p>
+    <p>
+      A trailing space has zero fit width (it doesn't push the next segment off
+      the line) but also zero paint width (it hangs invisibly). A soft hyphen
+      has zero fit width when unbroken, but adds visible hyphen paint width when
+      chosen as the break.
+    </p>
+
+    <div class="demo" id="demo-fitpaint">
+      <span class="demo-label">Fit width vs paint width per segment</span>
+      <textarea id="fitpaint-input" rows="1">hello world! foo</textarea>
+      <div id="fitpaint-rows"></div>
+      <div class="stats" id="fitpaint-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="overwide">4. Overwide Word Breaking</h2>
+    <p>
+      When a single word is wider than <code>maxWidth</code>, the engine falls
+      back to breaking inside the word at grapheme boundaries. This matches CSS
+      <code>overflow-wrap: break-word</code>. Measurement already precomputed
+      grapheme widths for these segments, so the line breaker just consumes
+      them one grapheme at a time.
+    </p>
+    <p>
+      Drag the width narrow enough to force the long word to break internally.
+      Watch the graphemes get distributed across lines.
+    </p>
+
+    <div class="demo" id="demo-overwide">
+      <span class="demo-label">Overwide word breaking</span>
+      <textarea id="overwide-input" rows="1">supercalifragilisticexpialidocious</textarea>
+      <div class="slider-row">
+        <label for="overwide-width">width</label>
+        <input type="range" id="overwide-width" min="20" max="400" value="120">
+        <span class="val" id="overwide-width-val">120px</span>
+      </div>
+      <div class="line-render" id="overwide-render"></div>
+      <div class="stats" id="overwide-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="softhyphen">5. Soft Hyphen Decisions</h2>
+    <p>
+      A soft hyphen (<code>&amp;shy;</code>, U+00AD) is invisible until the
+      engine chooses it as a break point. When activated, a visible <code>-</code>
+      appears at the end of the line. The engine decides: can the next content
+      still fit, or should it break at the soft hyphen and show the dash?
+    </p>
+    <p>
+      Drag the width to see the soft hyphen activate and deactivate. Notice how
+      the hyphen appears only when the break is chosen.
+    </p>
+
+    <div class="demo" id="demo-shy">
+      <span class="demo-label">Soft hyphen behavior</span>
+      <textarea id="shy-input" rows="1">The trans&#xAD;atlantic voyage was remarkably pleasant.</textarea>
+      <div class="slider-row">
+        <label for="shy-width">width</label>
+        <input type="range" id="shy-width" min="40" max="500" value="180">
+        <span class="val" id="shy-width-val">180px</span>
+      </div>
+      <div class="line-render" id="shy-render"></div>
+      <div class="stats" id="shy-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="shrink">6. Shrink Wrap: Binary Search over layout()</h2>
+    <p>
+      Because <code>layout()</code> is pure arithmetic, you can call it in a
+      tight loop to find the narrowest width that keeps the same line count.
+      This is "multiline shrink wrap" — missing from web CSS but trivial when
+      each <code>layout()</code> call costs microseconds.
+    </p>
+    <p>
+      Click "Shrink" to watch the binary search run. The text box animates
+      to the tightest width that preserves the original line count.
+    </p>
+
+    <div class="demo" id="demo-shrink">
+      <span class="demo-label">Shrink wrap binary search</span>
+      <div style="position:relative; min-height:100px">
+        <div id="shrink-text-box" class="shrink-text-box" style="width:100%">
+          Mina cut the release note to three crisp lines, then realized
+          the support caveat still needed one more sentence.
+        </div>
+      </div>
+      <div class="toggle-row" style="margin-top:12px">
+        <button class="btn btn--accent" id="shrink-run">Shrink</button>
+        <button class="btn" id="shrink-reset">Reset</button>
+        <span id="shrink-status" style="font:12px/1 'SF Mono',ui-monospace,monospace; color:var(--muted)"></span>
+      </div>
+      <div id="shrink-log" style="font:11px/1.5 'SF Mono',ui-monospace,monospace; color:var(--muted); max-height:100px; overflow-y:auto; margin-top:8px"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="variable">7. Variable-Width Flow</h2>
+    <p>
+      <code>layoutNextLine()</code> lets you lay out one line at a time with
+      a different width for each. This enables text that flows around images,
+      pull quotes, or any arbitrary obstacle. Drag the obstacle to see text
+      reflow live.
+    </p>
+
+    <div class="demo" id="demo-variable">
+      <span class="demo-label">Variable-width layout with obstacle</span>
+      <div id="variable-canvas-wrap">
+        <canvas id="variable-canvas" style="display:block"></canvas>
+        <div id="variable-obstacle">drag me</div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="apis">8. The API Ladder</h2>
+    <p>
+      Pretext provides four layout APIs, each a step up in richness and cost.
+      The hot path stays minimal; richer APIs layer on top without changing the
+      underlying line-break decisions.
+    </p>
+
+    <div style="overflow-x:auto">
+      <table class="api-table" style="width:100%; border-collapse:collapse; font:13px/1.4 'SF Mono',ui-monospace,monospace; margin:12px 0">
+        <thead>
+          <tr style="border-bottom:2px solid var(--rule)">
+            <th style="text-align:left; padding:8px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; font-size:10px">API</th>
+            <th style="text-align:left; padding:8px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; font-size:10px">Returns</th>
+            <th style="text-align:left; padding:8px; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; font-size:10px">Use case</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr style="border-bottom:1px solid rgba(0,0,0,0.05)">
+            <td style="padding:8px"><code>layout()</code></td>
+            <td style="padding:8px">lineCount, height</td>
+            <td style="padding:8px">Resize hot path, virtualization</td>
+          </tr>
+          <tr style="border-bottom:1px solid rgba(0,0,0,0.05)">
+            <td style="padding:8px"><code>walkLineRanges()</code></td>
+            <td style="padding:8px">width, cursors (no strings)</td>
+            <td style="padding:8px">Shrink-wrap, aggregate geometry</td>
+          </tr>
+          <tr style="border-bottom:1px solid rgba(0,0,0,0.05)">
+            <td style="padding:8px"><code>layoutNextLine()</code></td>
+            <td style="padding:8px">one line with text + cursors</td>
+            <td style="padding:8px">Variable-width flow, obstacle routing</td>
+          </tr>
+          <tr>
+            <td style="padding:8px"><code>layoutWithLines()</code></td>
+            <td style="padding:8px">all lines with text + cursors</td>
+            <td style="padding:8px">Custom rendering, diagnostics</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>
+      Click "Benchmark" to see the cost difference between the hot path and
+      the richer APIs on your device.
+    </p>
+
+    <div class="demo" id="demo-apis">
+      <span class="demo-label">API performance comparison</span>
+      <button class="btn btn--accent" id="apis-run">Run benchmark</button>
+      <div class="perf-bars" id="apis-bars">
+        <div class="perf-bar">
+          <div class="perf-bar-fill" id="apis-bar-layout" style="height:0; background:var(--green)"></div>
+          <span class="perf-bar-val" id="apis-val-layout">&mdash;</span>
+          <span class="perf-bar-label">layout()</span>
+        </div>
+        <div class="perf-bar">
+          <div class="perf-bar-fill" id="apis-bar-walk" style="height:0; background:var(--accent2)"></div>
+          <span class="perf-bar-val" id="apis-val-walk">&mdash;</span>
+          <span class="perf-bar-label">walkLineRanges()</span>
+        </div>
+        <div class="perf-bar">
+          <div class="perf-bar-fill" id="apis-bar-lines" style="height:0; background:var(--accent)"></div>
+          <span class="perf-bar-val" id="apis-val-lines">&mdash;</span>
+          <span class="perf-bar-label">layoutWithLines()</span>
+        </div>
+      </div>
+      <div class="stats" id="apis-stats"></div>
+    </div>
+
+    <div class="callout">
+      <p>
+        <strong>The architectural payoff:</strong> Analysis front-loads language
+        complexity. Measurement front-loads font complexity. Layout gets the
+        payoff: a simple, fast state machine that turns cached facts into line
+        geometry on every resize, without touching the browser's layout engine.
+      </p>
+    </div>
+
+    <h2 style="margin-top:56px">Further Reading</h2>
+    <p>
+      <a href="/demos/analysis-explorer" style="color:var(--accent)">Analysis Explorer</a> —
+      how raw text becomes semantic segments.
+    </p>
+    <p>
+      <a href="/demos/measurement-explorer" style="color:var(--accent)">Measurement Explorer</a> —
+      how segments become cached width facts.
+    </p>
+    <p>
+      <a href="/demos/explorer" style="color:var(--accent)">Explorer</a> —
+      the full interactive tour.
+    </p>
+    <p>
+      <a href="/demos/index" style="color:var(--accent)">&larr; Back to demos</a>
+    </p>
+  </main>
+
+  <script type="module" src="./layout-explorer.ts"></script>
+</body>
+</html>
