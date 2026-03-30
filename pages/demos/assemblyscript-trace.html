@@ -397,9 +397,9 @@
       Node versions, and V8 flags.
     </p>
     <div class="notice">
-      This page can run from a static server, but the trace step needs the local API server.
+      This page can run from a static server, but the trace step needs the API server.
       Start it with <code>node scripts/assemblyscript-trace-server.mjs</code>. By default the page
-      talks to <code>http://127.0.0.1:3037</code>, or to the current origin when the page is served directly by that server.
+      talks to <code>http://127.0.0.1:3037</code> during local static development, or to the current origin when served from a non-loopback host.
     </div>
 
     <section class="panel">
@@ -563,6 +563,7 @@
     lastTrace: null,
     tracing: false,
   }
+  const LOCAL_TRACE_ORIGIN = 'http://127.0.0.1:3037'
 
   function escapeHtml(text) {
     return text
@@ -653,11 +654,32 @@
     }
   }
 
+  function isLoopbackHost(hostname) {
+    return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]'
+  }
+
+  function implicitApiOrigin() {
+    const { protocol, hostname, port, origin } = window.location
+    if (protocol === 'http:' || protocol === 'https:') {
+      if (port === '3037') return origin
+      if (!isLoopbackHost(hostname)) return origin
+    }
+    return LOCAL_TRACE_ORIGIN
+  }
+
   function defaultApiOrigin() {
+    const implicit = implicitApiOrigin()
     const stored = localStorage.getItem('assemblyscript-trace-api-origin')
-    if (stored) return stored
-    if (window.location.port === '3037') return window.location.origin
-    return 'http://127.0.0.1:3037'
+    if (!stored) return implicit
+    const normalized = stored.trim().replace(/\/$/, '')
+    if (!normalized) return implicit
+    if (
+      implicit !== LOCAL_TRACE_ORIGIN &&
+      /^(https?:\/\/)(127\.0\.0\.1|localhost)(:3037)?$/i.test(normalized)
+    ) {
+      return implicit
+    }
+    return normalized
   }
 
   function currentApiBase() {
