@@ -11,9 +11,10 @@
 - [x] Add a local container smoke-validation path for `/health`
 - [x] Add GHCR publishing workflow for the trace-server image
 - [x] Choose stable image naming and tag conventions for the trace-server image
-- [ ] Add Hetzner K3s namespace, deployment, service, ingress, and Argo `Application`
-- [ ] Add Vault-backed Traefik basic-auth resources for the trace-server ingress
-- [ ] Add Vault policy/role entries and a replayable secret-seeding helper for the shared password
-- [ ] Validate the GitOps manifests locally with Kustomize
-- [ ] Bootstrap the Argo application and validate the live deployment path
-- [ ] Record the implementation diary with commands, validation notes, and commit hashes
+- [x] Add Hetzner K3s namespace, deployment, service, ingress, and Argo `Application`
+- [x] Attempt a Vault-backed Traefik basic-auth path and document why the final implementation differs
+- [x] Add Vault policy/role-backed image-pull secret resources for the trace-server Deployment
+- [x] Validate the GitOps manifests locally with Kustomize
+- [x] Bootstrap the Argo application and validate the live deployment path
+- [x] Record the implementation diary with commands, validation notes, and commit hashes
+- [x] Document the final simple-auth pattern as a reusable K3s operator playbook

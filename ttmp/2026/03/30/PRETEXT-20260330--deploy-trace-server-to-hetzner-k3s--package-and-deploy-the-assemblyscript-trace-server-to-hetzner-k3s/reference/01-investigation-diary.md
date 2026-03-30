@@ -28,7 +28,7 @@ RelatedFiles:
         Primary evidence for runtime behavior
 ExternalSources: []
 Summary: Chronological diary for researching and documenting how to package and deploy the AssemblyScript trace server onto the Hetzner K3s cluster.
-LastUpdated: 2026-03-30T10:02:00-04:00
+LastUpdated: 2026-03-30T10:34:00-04:00
 WhatFor: Capture the investigation process, evidence, tradeoffs, and recommendations behind the trace-server K3s deployment ticket.
 WhenToUse: Use when continuing the packaging/deployment work, validating the recommendation, or checking what cluster conventions informed the current plan.
 ---
@@ -532,3 +532,263 @@ checkout
   -> GHCR login on non-PR events
   -> buildx push on main
 ```
+
+## Step 6: Publish From A Real GitHub Repository Instead Of Forcing A Local Registry Workaround
+
+The next deployment dependency was external to Kubernetes: the trace-server image needed to exist in GHCR at the tag the GitOps manifests would pin. An early manual-publish attempt from the workstation failed because the available personal access tokens did not have the expected package scopes. At that point, the right move was not to keep inventing local registry workarounds. The user created the real GitHub repository `wesen/2026-03-30--pretext-wasm` and added `GITOPS_PR_TOKEN`, which made the intended release path available again.
+
+That changed the operational story in an important way. The deployment no longer needed a one-off "push from laptop" exception. It could follow the preferred control plane:
+
+- source repo on GitHub,
+- GitHub Actions build-and-publish workflow,
+- immutable GHCR tag,
+- GitOps pin in the cluster repo.
+
+### What I did
+
+- Confirmed the source repo now had a public GitHub remote.
+- Pushed the local source-repo commits so the workflow could run in the real repository.
+- Triggered and inspected the `publish-trace-server-image` workflow.
+- Verified that the published image exists in GHCR.
+
+Commands run:
+
+```bash
+git remote -v
+git push origin main
+gh run list -R wesen/2026-03-30--pretext-wasm --workflow publish-trace-server-image.yaml --limit 3
+gh run view 23749336308 -R wesen/2026-03-30--pretext-wasm --json status,conclusion,headSha,workflowName,url
+docker manifest inspect ghcr.io/wesen/2026-03-30--pretext-wasm-trace-server:sha-fd700a6
+```
+
+### What worked
+
+- The GitHub Actions workflow succeeded on the real repository.
+- GHCR contained the expected immutable tag:
+  - `ghcr.io/wesen/2026-03-30--pretext-wasm-trace-server:sha-fd700a6`
+
+### What didn't work
+
+- The earlier local GHCR push attempts failed due to credential-scope mismatch.
+- That failure was useful evidence that the release contract was not really live yet.
+
+### What I learned
+
+- The cluster deployment work should assume the real GitHub repo exists before treating the image-publish path as implemented.
+- Once the repo and secret exist, GitHub Actions is the correct place to publish; local registry pushes are the wrong default.
+
+### Technical details
+
+The successful workflow run was:
+
+```text
+workflow: publish-trace-server-image
+run id: 23749336308
+head sha: fd700a61f4ef66e879e0a351d43126bdde97adff
+result: success
+```
+
+## Step 7: Add The GitOps Package And Argo Application In The Hetzner Repo
+
+With a real image tag available, the next slice was the cluster repo. I created a dedicated `pretext-trace` package rather than trying to stuff the trace service into the existing static `pretext` package. That separation is operationally cleaner because the two workloads have different runtime shapes, different rollout risks, and different ingress requirements.
+
+### What I did
+
+- Added `gitops/kustomize/pretext-trace/` with:
+  - namespace
+  - service account
+  - deployment
+  - service
+  - ingress
+  - Traefik middleware
+  - Vault connection/auth objects
+  - Vault-backed image-pull secret object
+  - an initial Vault-backed basic-auth object
+- Added `gitops/applications/pretext-trace.yaml`.
+- Validated the package locally.
+- Pushed the initial GitOps package commit.
+
+Commands run:
+
+```bash
+mkdir -p /home/manuel/code/wesen/2026-03-27--hetzner-k3s/gitops/kustomize/pretext-trace
+apply_patch ...
+kubectl kustomize /home/manuel/code/wesen/2026-03-27--hetzner-k3s/gitops/kustomize/pretext-trace >/tmp/pretext-trace-kustomize.yaml
+git -C /home/manuel/code/wesen/2026-03-27--hetzner-k3s add gitops/applications/pretext-trace.yaml gitops/kustomize/pretext-trace
+git -C /home/manuel/code/wesen/2026-03-27--hetzner-k3s commit -m "Add pretext trace GitOps deployment package"
+git -C /home/manuel/code/wesen/2026-03-27--hetzner-k3s push origin main
+```
+
+### What worked
+
+- The package rendered cleanly through `kubectl kustomize`.
+- The app topology stayed consistent with the existing cluster layout while still giving the trace service its own namespace and hostname.
+
+### What was tricky to build
+
+- A server-side dry run for a brand-new namespaced package can complain if the namespace is not already present, even when the same package contains the `Namespace` object. Local render validation is a better first check for a new package than over-trusting a single server dry run.
+
+### Technical details
+
+Initial GitOps commit:
+
+```text
+e739ea5 Add pretext trace GitOps deployment package
+```
+
+## Step 8: Fix The Image Pin And Document The "Stop And Ask" GHCR Rule
+
+After the package existed, the next problem was simple but blocking: the Deployment was pinned to an image tag that did not exist yet. The pod could not start and landed in `ImagePullBackOff`. Once the real GitHub Actions publish path succeeded, I updated the GitOps package to use the actual published SHA tag.
+
+At the same time, I wrote the missing operator guidance into the K3s docs: if GHCR publish fails in GitHub CI, stop and ask for guidance instead of improvising a local workaround. That lesson came directly from this rollout.
+
+### What I did
+
+- Updated the image reference to the published `sha-fd700a6` tag.
+- Patched the K3s playbooks to state the GHCR escalation rule explicitly.
+- Committed both changes in focused GitOps commits.
+
+Commands run:
+
+```bash
+apply_patch ...
+git -C /home/manuel/code/wesen/2026-03-27--hetzner-k3s commit -m "Clarify GHCR publish escalation in playbooks"
+git -C /home/manuel/code/wesen/2026-03-27--hetzner-k3s commit -m "Pin pretext trace to published image tag"
+git -C /home/manuel/code/wesen/2026-03-27--hetzner-k3s push origin main
+```
+
+### Technical details
+
+Relevant GitOps commits:
+
+```text
+5f1605f Clarify GHCR publish escalation in playbooks
+868a034 Pin pretext trace to published image tag
+```
+
+## Step 9: Learn The Hard Way What Traefik BasicAuth Will And Will Not Accept
+
+The biggest deployment detour was ingress auth. I started with the design-doc recommendation: use a Vault-sourced secret for Traefik basic auth so the shared password is not committed to Git. The cluster already had Vault Secrets Operator and VaultAuth patterns, so this looked like the right first implementation.
+
+The problem was that the actual Secret shape rendered by the Vault path was not acceptable to Traefik `basicAuth`. Traefik expects a secret with exactly one credentials payload, typically a `users` key containing htpasswd lines. The VSO-rendered secret introduced additional keys such as `_raw`, and Traefik rejected the secret. This failure mode was not obvious from the higher-level plan; it only became clear from live Traefik logs.
+
+### What I did
+
+- Bootstrapped the Argo `Application`.
+- Observed the live middleware and secret behavior.
+- Inspected Traefik logs after the ingress did not challenge as expected.
+- Iterated on the Vault secret shape.
+- Confirmed that the extra fields still caused Traefik rejection.
+- Switched to a static GitOps-managed secret with a single `users` key.
+
+Commands run:
+
+```bash
+kubectl apply -f /home/manuel/code/wesen/2026-03-27--hetzner-k3s/gitops/applications/pretext-trace.yaml
+kubectl -n argocd annotate application pretext-trace argocd.argoproj.io/refresh=hard --overwrite
+kubectl -n pretext-trace get secret
+kubectl -n kube-system logs deploy/traefik --tail=200 | rg "basic auth|basicAuth|pretext-trace|secret"
+kubectl explain middleware.spec.basicAuth
+htpasswd -nbB friend trace-friends-2026
+apply_patch ...
+git -C /home/manuel/code/wesen/2026-03-27--hetzner-k3s commit -m "Fix pretext trace basic auth secret shape"
+git -C /home/manuel/code/wesen/2026-03-27--hetzner-k3s commit -m "Disable HMAC payload on pretext trace auth secret"
+git -C /home/manuel/code/wesen/2026-03-27--hetzner-k3s commit -m "Use static basic auth secret for pretext trace"
+git -C /home/manuel/code/wesen/2026-03-27--hetzner-k3s push origin main
+```
+
+### What worked
+
+- Traefik logs were explicit enough to identify the secret-shape problem.
+- The fallback static secret worked because it matched Traefik's actual expectation exactly.
+
+### What didn't work
+
+- The original Vault-backed basic-auth design did not survive contact with Traefik's secret parser.
+- Disabling one extra payload field was not sufficient when the secret still had more than one key.
+
+### What I learned
+
+- There are two different secret stories here:
+  - image-pull secret: Vault-backed works well and should stay that way
+  - Traefik `basicAuth` secret: the simplest reliable pattern on this cluster is a static secret with only `users`
+- This is exactly the kind of detail that deserves a reusable operator playbook instead of living only in one ticket.
+
+### Technical details
+
+Auth-related GitOps commits:
+
+```text
+73e769c Fix pretext trace basic auth secret shape
+77e5ad4 Disable HMAC payload on pretext trace auth secret
+1bbef69 Use static basic auth secret for pretext trace
+```
+
+Final working secret shape:
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: pretext-trace-basic-auth-inline
+type: Opaque
+stringData:
+  users: |
+    friend:<bcrypt-htpasswd-line>
+```
+
+## Step 10: Validate The Public Service End To End
+
+Once the image pin and auth shape were corrected, the remaining work was straightforward validation: make sure the app is reachable through the real public hostname, make sure credentials work, and make sure anonymous requests are denied.
+
+### What I did
+
+- Checked the final public endpoint with and without credentials.
+- Confirmed that `/health` returns the trace server's runtime JSON when authenticated.
+- Confirmed that unauthenticated requests now get the expected `401 Unauthorized`.
+
+Commands run:
+
+```bash
+curl -sS -u 'friend:trace-friends-2026' https://pretext-trace.yolo.scapegoat.dev/health
+curl -sS -o /tmp/pretext-trace-health-noauth.txt -w '%{http_code}\n' https://pretext-trace.yolo.scapegoat.dev/health
+```
+
+### What worked
+
+- Authenticated health probe now returns HTTP `200` and a valid JSON body.
+- Anonymous health probe now returns HTTP `401`.
+
+### What I learned
+
+- The app-side deployment is functionally complete.
+- The main long-term cleanup item is documentation, not another runtime patch.
+
+### Technical details
+
+Final observed public behavior:
+
+```text
+GET /health with basic auth    -> 200 OK
+GET /health without auth       -> 401 Unauthorized
+```
+
+Temporary shared credentials used during rollout:
+
+```text
+username: friend
+password: trace-friends-2026
+```
+
+Those credentials are fine for a short friend-sharing phase but should be rotated if the app stays public for long.
+
+## Step 11: Document The Final Pattern Back Into The K3s Repo
+
+The original ticket ended with a clear follow-up: take the auth lessons from this rollout and turn them into a reusable playbook in the Hetzner repo. That is the right final step because the tricky part was not "how to write a Middleware YAML." It was learning the exact combination of:
+
+- Traefik middleware reference syntax,
+- acceptable Secret shape,
+- where Vault/VSO is a good fit,
+- where a simple static secret is the more honest operator choice.
+
+This ticket should therefore be read together with the cluster-side playbook that records the final working pattern for future apps.
