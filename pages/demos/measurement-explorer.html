@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pretext — Inside the Measurement Pipeline</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    color-scheme: light;
+    --page: #f5f1ea;
+    --panel: #fffdf8;
+    --ink: #201b18;
+    --muted: #6d645d;
+    --rule: #d8cec3;
+    --accent: #955f3b;
+    --accent2: #3b6e95;
+    --green: #3a7d44;
+    --red: #c44;
+    --seg-text: #e8d5c4;
+    --seg-space: #d4e5d4;
+    --seg-glue: #d4d4e8;
+    --seg-shy: #e8d4e8;
+    --seg-zwb: #e8e8d4;
+    --seg-hard: #f0c4c4;
+    --seg-tab: #c4e0f0;
+    --seg-pspace: #c4f0e0;
+  }
+  body {
+    margin: 0;
+    background: linear-gradient(180deg, #fbf7f0 0%, var(--page) 100%);
+    color: var(--ink);
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    line-height: 1.6;
+  }
+  .page {
+    width: min(760px, calc(100vw - 32px));
+    margin: 0 auto;
+    padding: 48px 0 80px;
+  }
+  .eyebrow {
+    margin: 0 0 8px;
+    font: 12px/1.2 "SF Mono", ui-monospace, monospace;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  h1 {
+    margin: 0 0 16px;
+    font: 700 38px/1.08 Georgia, "Times New Roman", serif;
+  }
+  .subtitle {
+    margin: 0 0 40px;
+    max-width: 58ch;
+    font-size: 18px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  h2 {
+    margin: 56px 0 12px;
+    font: 700 26px/1.15 Georgia, "Times New Roman", serif;
+    color: var(--ink);
+  }
+  h3 {
+    margin: 32px 0 8px;
+    font: 600 18px/1.3 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  p { margin: 0 0 16px; max-width: 62ch; }
+  code {
+    font: 14px/1.4 "SF Mono", ui-monospace, monospace;
+    background: rgba(0,0,0,0.05);
+    padding: 2px 5px;
+    border-radius: 3px;
+  }
+  pre {
+    margin: 0 0 16px;
+    padding: 16px;
+    background: #2b2520;
+    color: #e8dfd8;
+    border-radius: 10px;
+    overflow-x: auto;
+    font: 13px/1.5 "SF Mono", ui-monospace, monospace;
+  }
+  pre code { background: none; padding: 0; color: inherit; }
+
+  /* Demo panels */
+  .demo {
+    margin: 20px 0 28px;
+    padding: 20px;
+    border: 1px solid var(--rule);
+    border-radius: 16px;
+    background: var(--panel);
+    box-shadow: 0 12px 32px rgb(54 40 23 / 0.06);
+  }
+  .demo-label {
+    display: block;
+    margin: 0 0 12px;
+    font: 11px/1.2 "SF Mono", ui-monospace, monospace;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .demo textarea {
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--page);
+    color: var(--ink);
+    font: 15px/1.5 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    resize: vertical;
+  }
+  .demo textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+  /* Segment chips */
+  .seg-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    margin: 12px 0;
+    min-height: 32px;
+  }
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 7px;
+    border-radius: 5px;
+    font: 13px/1.3 "SF Mono", ui-monospace, monospace;
+    border: 1px solid rgba(0,0,0,0.08);
+    position: relative;
+    cursor: pointer;
+    transition: outline 100ms;
+  }
+  .seg:hover { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .seg.seg--selected { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .seg-kind {
+    position: absolute;
+    top: -8px;
+    left: 4px;
+    font-size: 8px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    background: var(--panel);
+    padding: 0 2px;
+    line-height: 1;
+  }
+  .seg--text { background: var(--seg-text); }
+  .seg--space { background: var(--seg-space); }
+  .seg--glue { background: var(--seg-glue); }
+  .seg--soft-hyphen { background: var(--seg-shy); }
+  .seg--zero-width-break { background: var(--seg-zwb); }
+  .seg--hard-break { background: var(--seg-hard); }
+  .seg--tab { background: var(--seg-tab); }
+  .seg--preserved-space { background: var(--seg-pspace); }
+
+  /* Stats row */
+  .stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin: 12px 0;
+  }
+  .stat {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .stat-value {
+    font: 600 20px/1 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: var(--accent);
+  }
+  .stat-label {
+    font: 11px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  /* Button */
+  .btn {
+    display: inline-block;
+    padding: 8px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--panel);
+    color: var(--ink);
+    font: 13px/1 "SF Mono", ui-monospace, monospace;
+    cursor: pointer;
+    transition: background 100ms;
+  }
+  .btn:hover { background: var(--page); }
+  .btn--accent { border-color: var(--accent); color: var(--accent); }
+  .btn--active { background: var(--accent); color: white; border-color: var(--accent); }
+  .btn--active:hover { background: #7a4e30; }
+
+  /* Callout */
+  .callout {
+    margin: 16px 0;
+    padding: 14px 18px;
+    border-left: 3px solid var(--accent);
+    background: rgba(149, 95, 59, 0.06);
+    border-radius: 0 8px 8px 0;
+  }
+  .callout p { margin: 0; }
+
+  /* Pipeline arrow */
+  .pipeline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 16px 0;
+  }
+  .pipeline-step {
+    padding: 8px 14px;
+    border-radius: 8px;
+    font: 600 13px/1.2 "SF Mono", ui-monospace, monospace;
+    white-space: nowrap;
+  }
+  .pipeline-arrow {
+    font-size: 18px;
+    color: var(--muted);
+  }
+  .pipeline-step--canvas { background: #d4e0f0; color: #204070; }
+  .pipeline-step--cache { background: #f0e4d4; color: #7a5020; }
+  .pipeline-step--profile { background: #e8d5c4; color: #6b3a1a; }
+  .pipeline-step--emoji { background: #d4e5d4; color: #1a4a2a; }
+  .pipeline-step--grapheme { background: #d4d4e8; color: #2a2a5a; }
+  .pipeline-step--prepared { background: #e8e8d4; color: #4a4a1a; }
+
+  /* Table of contents */
+  .toc {
+    margin: 0 0 40px;
+    padding: 20px 24px;
+    border: 1px solid var(--rule);
+    border-radius: 14px;
+    background: var(--panel);
+  }
+  .toc ol {
+    margin: 8px 0 0;
+    padding-left: 24px;
+    list-style: decimal;
+  }
+  .toc li {
+    margin: 4px 0;
+    line-height: 1.5;
+  }
+  .toc a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .toc a:hover { text-decoration: underline; }
+
+  /* Toggle row */
+  .toggle-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 12px 0;
+    align-items: center;
+  }
+  .toggle-row label {
+    font: 13px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+  }
+
+  /* Width bars */
+  .width-bars {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    margin: 12px 0;
+    align-items: flex-end;
+  }
+  .width-bar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+  }
+  .width-bar-fill {
+    border-radius: 3px 3px 0 0;
+    min-width: 12px;
+    transition: height 200ms ease;
+  }
+  .width-bar-label {
+    font: 9px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    max-width: 40px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: center;
+  }
+
+  /* Slider controls */
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 12px 0;
+  }
+  .slider-row label {
+    font: 13px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    white-space: nowrap;
+    min-width: 70px;
+  }
+  .slider-row input[type="range"] { flex: 1; }
+  .slider-row .val {
+    font: 13px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--ink);
+    min-width: 54px;
+    text-align: right;
+  }
+
+  /* Performance bar chart */
+  .perf-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 24px;
+    margin: 16px 0;
+    height: 160px;
+  }
+  .perf-bar {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    height: 100%;
+  }
+  .perf-bar-fill {
+    width: 100%;
+    max-width: 80px;
+    border-radius: 6px 6px 0 0;
+    transition: height 400ms ease;
+  }
+  .perf-bar-val {
+    margin-top: 6px;
+    font: 600 14px/1 "SF Mono", ui-monospace, monospace;
+  }
+  .perf-bar-label {
+    margin-top: 4px;
+    font: 11px/1.2 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  /* Profile card */
+  .profile-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin: 12px 0;
+  }
+  .profile-card {
+    padding: 12px 14px;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--page);
+  }
+  .profile-card-label {
+    font: 11px/1 "SF Mono", ui-monospace, monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .profile-card-value {
+    font: 600 16px/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: var(--ink);
+  }
+
+  /* Ruler / comparison */
+  .ruler-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 8px 0;
+    font: 13px/1 "SF Mono", ui-monospace, monospace;
+  }
+  .ruler-bar {
+    height: 20px;
+    border-radius: 4px;
+    transition: width 300ms ease;
+    min-width: 4px;
+  }
+  .ruler-label {
+    color: var(--muted);
+    min-width: 100px;
+  }
+  .ruler-val {
+    color: var(--ink);
+    min-width: 60px;
+    text-align: right;
+  }
+
+  /* Inspector table */
+  .inspector-table {
+    width: 100%;
+    border-collapse: collapse;
+    font: 12px/1.4 "SF Mono", ui-monospace, monospace;
+    margin: 12px 0;
+  }
+  .inspector-table th {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 2px solid var(--rule);
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .inspector-table td {
+    padding: 5px 8px;
+    border-bottom: 1px solid rgba(0,0,0,0.05);
+    vertical-align: top;
+  }
+  .inspector-table tr:hover td { background: rgba(149, 95, 59, 0.04); }
+  .inspector-table tr.row--selected td { background: rgba(149, 95, 59, 0.10); }
+  .inspector-table .kind-badge {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 10px;
+    text-transform: uppercase;
+  }
+
+  /* Grapheme breakdown */
+  .grapheme-breakdown {
+    margin: 12px 0;
+    padding: 14px;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--page);
+  }
+  .grapheme-breakdown-title {
+    font: 11px/1 "SF Mono", ui-monospace, monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  .grapheme-bars {
+    display: flex;
+    gap: 2px;
+    align-items: flex-end;
+    min-height: 60px;
+  }
+  .grapheme-bar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+  }
+  .grapheme-bar-fill {
+    border-radius: 3px 3px 0 0;
+    min-width: 18px;
+    transition: height 200ms ease;
+  }
+  .grapheme-bar-label {
+    font: 11px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--ink);
+  }
+  .grapheme-bar-width {
+    font: 9px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+  }
+
+  /* Staircase for prefix widths */
+  .prefix-staircase {
+    display: flex;
+    gap: 1px;
+    align-items: flex-end;
+    min-height: 60px;
+    margin-top: 8px;
+  }
+  .prefix-step {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+  }
+  .prefix-step-fill {
+    border-radius: 3px 3px 0 0;
+    min-width: 18px;
+    transition: height 200ms ease;
+    border-right: 2px solid rgba(0,0,0,0.1);
+  }
+
+  /* Line render */
+  .line-render {
+    position: relative;
+    margin: 12px 0;
+    border-left: 2px solid var(--accent);
+    overflow: hidden;
+    transition: width 200ms ease;
+  }
+  .line-render-line {
+    padding: 0 8px;
+    white-space: pre;
+    overflow: hidden;
+  }
+  .line-render-width-marker {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--accent);
+    opacity: 0.3;
+  }
+
+  /* Cache counter */
+  .cache-counters {
+    display: flex;
+    gap: 16px;
+    margin: 12px 0;
+  }
+  .cache-counter {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 12px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 10px;
+    background: var(--page);
+    min-width: 80px;
+  }
+  .cache-counter-value {
+    font: 700 28px/1 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: var(--accent);
+    transition: all 200ms;
+  }
+  .cache-counter-label {
+    font: 10px/1 "SF Mono", ui-monospace, monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+  .cache-counter--hit .cache-counter-value { color: var(--green); }
+  .cache-counter--miss .cache-counter-value { color: var(--accent2); }
+
+  @media (max-width: 640px) {
+    .page { width: min(100vw - 20px, 760px); padding-top: 28px; }
+    h1 { font-size: 28px; }
+    .profile-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <main class="page">
+    <p class="eyebrow">Pretext Deep Dive</p>
+    <h1>Inside the Measurement Pipeline</h1>
+    <p class="subtitle">
+      How <code>measurement.ts</code> turns semantic segments into cached,
+      browser-grounded width facts — the numbers that let <code>layout()</code>
+      run as pure arithmetic on every resize.
+    </p>
+
+    <nav class="toc">
+      <strong>Contents</strong>
+      <ol>
+        <li><a href="#canvas">Canvas as Width Oracle</a></li>
+        <li><a href="#cache">The Font-Keyed Metric Cache</a></li>
+        <li><a href="#profile">Engine Profiles: Browser-Specific Tuning</a></li>
+        <li><a href="#widths">Segment Widths: The Main Event</a></li>
+        <li><a href="#emoji">Emoji Correction: When Canvas Disagrees with DOM</a></li>
+        <li><a href="#grapheme">Grapheme &amp; Prefix Widths</a></li>
+        <li><a href="#prepared">The Prepared Arrays</a></li>
+        <li><a href="#bridge">Bridge to Layout</a></li>
+      </ol>
+    </nav>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="canvas">1. Canvas as Width Oracle</h2>
+    <p>
+      The browser's font engine knows exactly how wide a piece of text is —
+      but the standard way to ask (<code>getBoundingClientRect()</code>) forces
+      a full document layout reflow. Pretext sidesteps this by asking the
+      same font engine through a different door: <code>canvas.measureText()</code>.
+    </p>
+    <p>
+      Canvas measurement talks to the same font shaping pipeline but lives
+      outside the DOM layout cycle. No reflow, no style recalculation, no
+      forced synchronous layout. The result is a width number grounded in
+      real browser font rendering.
+    </p>
+
+    <div class="pipeline">
+      <span class="pipeline-step pipeline-step--canvas">canvas context</span>
+      <span class="pipeline-arrow">&rarr;</span>
+      <span class="pipeline-step pipeline-step--cache">font cache</span>
+      <span class="pipeline-arrow">&rarr;</span>
+      <span class="pipeline-step pipeline-step--profile">engine profile</span>
+      <span class="pipeline-arrow">&rarr;</span>
+      <span class="pipeline-step pipeline-step--emoji">emoji fix</span>
+      <span class="pipeline-arrow">&rarr;</span>
+      <span class="pipeline-step pipeline-step--grapheme">grapheme widths</span>
+      <span class="pipeline-arrow">&rarr;</span>
+      <span class="pipeline-step pipeline-step--prepared">prepared arrays</span>
+    </div>
+
+    <div class="demo" id="demo-canvas">
+      <span class="demo-label">DOM vs Canvas measurement</span>
+      <p style="margin:0 0 8px; font-size:14px; color:var(--muted)">
+        Click "Run" to measure 200 text blocks both ways and compare timings.
+      </p>
+      <button class="btn btn--accent" id="canvas-run">Run comparison</button>
+      <div class="perf-bars" id="canvas-bars">
+        <div class="perf-bar">
+          <div class="perf-bar-fill" id="canvas-bar-dom" style="height:0; background:var(--red)"></div>
+          <span class="perf-bar-val" id="canvas-val-dom">&mdash;</span>
+          <span class="perf-bar-label">DOM reflow</span>
+        </div>
+        <div class="perf-bar">
+          <div class="perf-bar-fill" id="canvas-bar-canvas" style="height:0; background:var(--green)"></div>
+          <span class="perf-bar-val" id="canvas-val-canvas">&mdash;</span>
+          <span class="perf-bar-label">canvas.measureText</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="callout">
+      <p>
+        <strong>Key insight:</strong> Canvas measurement uses the same browser
+        font engine as DOM layout, but without triggering reflow. This gives
+        Pretext browser-grounded width facts at a fraction of the cost.
+      </p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="cache">2. The Font-Keyed Metric Cache</h2>
+    <p>
+      Measuring a segment with <code>canvas.measureText()</code> is cheap
+      compared to DOM reflow, but it still involves font shaping work. Pretext
+      caches every measurement in a two-level map:
+      <code>Map&lt;font, Map&lt;segment, metrics&gt;&gt;</code>.
+    </p>
+    <p>
+      The first time a segment is seen at a given font, it's a cache miss —
+      canvas measures it. Every subsequent use is a cache hit. Texts that share
+      common words (like "the", "and", "a") benefit immediately. Click "Measure"
+      below to see the cache in action.
+    </p>
+
+    <div class="demo" id="demo-cache">
+      <span class="demo-label">Cache warm-up</span>
+      <textarea id="cache-input" rows="3">The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy dog.</textarea>
+      <div class="toggle-row">
+        <button class="btn btn--accent" id="cache-run">Measure (cold)</button>
+        <button class="btn" id="cache-run-warm">Measure again (warm)</button>
+        <button class="btn" id="cache-clear">Clear cache</button>
+      </div>
+      <div class="cache-counters" id="cache-counters">
+        <div class="cache-counter cache-counter--miss">
+          <span class="cache-counter-value" id="cache-miss-val">0</span>
+          <span class="cache-counter-label">misses</span>
+        </div>
+        <div class="cache-counter cache-counter--hit">
+          <span class="cache-counter-value" id="cache-hit-val">0</span>
+          <span class="cache-counter-label">hits</span>
+        </div>
+        <div class="cache-counter">
+          <span class="cache-counter-value" id="cache-unique-val">0</span>
+          <span class="cache-counter-label">unique segs</span>
+        </div>
+        <div class="cache-counter">
+          <span class="cache-counter-value" id="cache-total-val">0</span>
+          <span class="cache-counter-label">total segs</span>
+        </div>
+      </div>
+      <div class="stats" id="cache-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="profile">3. Engine Profiles: Browser-Specific Tuning</h2>
+    <p>
+      Not all browsers render text identically. Safari, Chrome, and Firefox
+      each have small differences in how they fit text to line widths, handle
+      soft hyphens, and resolve CJK punctuation. Pretext captures these
+      differences in a compact <code>EngineProfile</code> — four flags
+      detected at runtime.
+    </p>
+    <p>
+      These flags don't live in the line breaker. They live in
+      <code>measurement.ts</code> because they are browser/runtime facts,
+      not text facts. The profile below shows what your current browser reports.
+    </p>
+
+    <div class="demo" id="demo-profile">
+      <span class="demo-label">Your engine profile</span>
+      <div class="profile-grid" id="profile-grid"></div>
+      <div class="stats" id="profile-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="widths">4. Segment Widths: The Main Event</h2>
+    <p>
+      After analysis produces semantic segments, measurement asks the canvas
+      for each segment's width. The bars below show these measured widths.
+      Taller bars = wider segments. Click a segment chip to see its details.
+    </p>
+
+    <div class="demo" id="demo-widths">
+      <span class="demo-label">Measured segment widths</span>
+      <textarea id="widths-input" rows="2">Hello, world! The quick fox trans&#xAD;atlantic &#x1F680; and a non&#xA0;breaking space.</textarea>
+      <div class="seg-row" id="widths-segments"></div>
+      <div class="width-bars" id="widths-bars"></div>
+      <div id="widths-detail" style="display:none">
+        <div class="grapheme-breakdown" id="widths-breakdown">
+          <div class="grapheme-breakdown-title">Selected segment detail</div>
+          <div id="widths-detail-content"></div>
+        </div>
+      </div>
+      <div class="stats" id="widths-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="emoji">5. Emoji Correction: When Canvas Disagrees with DOM</h2>
+    <p>
+      On some browsers (notably Chrome and Firefox on macOS), canvas measures
+      emoji wider than the DOM actually renders them at small font sizes. This
+      is because <code>canvas.measureText()</code> and DOM layout can resolve
+      Apple Color Emoji at different effective sizes.
+    </p>
+    <p>
+      Pretext detects this by measuring a reference emoji
+      (<code>&#x1F600;</code>) in both canvas and a hidden DOM span, caching
+      the per-font difference, and subtracting it from affected segments.
+    </p>
+
+    <pre><code>corrected width = canvas width - (emoji count &times; cached correction)</code></pre>
+
+    <div class="demo" id="demo-emoji">
+      <span class="demo-label">Emoji correction microscope</span>
+      <div class="slider-row">
+        <label for="emoji-size">font size</label>
+        <input type="range" id="emoji-size" min="10" max="48" value="15">
+        <span class="val" id="emoji-size-val">15px</span>
+      </div>
+      <div id="emoji-rulers"></div>
+      <div class="stats" id="emoji-stats"></div>
+    </div>
+
+    <div class="callout">
+      <p>
+        <strong>Why this matters:</strong> Without emoji correction, a line
+        containing emoji would appear to need more width than it actually does,
+        causing premature line breaks. The correction keeps canvas measurements
+        honest relative to real DOM rendering.
+      </p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="grapheme">6. Grapheme &amp; Prefix Widths</h2>
+    <p>
+      When a word is too wide for the container, the line breaker needs to
+      break it at a grapheme boundary (matching CSS <code>overflow-wrap:
+      break-word</code>). For this, measurement derives two extra width arrays:
+    </p>
+    <ul style="max-width:62ch; margin: 0 0 16px">
+      <li><strong>Grapheme widths:</strong> the width of each individual grapheme cluster.</li>
+      <li><strong>Prefix widths:</strong> cumulative width of each prefix ("H", "He", "Hel", ...).</li>
+    </ul>
+    <p>
+      Why both? Summing individual grapheme widths can accumulate small
+      floating-point errors. Some browsers (notably Safari) fit text more
+      accurately when you measure the actual prefix string rather than summing
+      parts. Pretext keeps both representations and lets the engine profile
+      decide which to use.
+    </p>
+
+    <div class="demo" id="demo-grapheme">
+      <span class="demo-label">Grapheme vs prefix widths</span>
+      <textarea id="grapheme-input" rows="1">supercalifragilistic</textarea>
+      <div class="toggle-row">
+        <button class="btn btn--accent btn--active" id="gw-mode-grapheme">Grapheme widths</button>
+        <button class="btn" id="gw-mode-prefix">Prefix widths</button>
+      </div>
+      <div id="grapheme-vis"></div>
+      <div class="stats" id="grapheme-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="prepared">7. The Prepared Arrays</h2>
+    <p>
+      All measurement work flows into the prepared state: parallel arrays of
+      widths, break kinds, and optional breakable sub-widths. This is the
+      opaque handle that <code>layout()</code> receives. The table below shows
+      every field for each segment.
+    </p>
+
+    <div class="demo" id="demo-prepared">
+      <span class="demo-label">Prepared state inspector</span>
+      <textarea id="prepared-input" rows="2">The quick &#x1F600; brown fox trans&#xAD;atlantic &#x6625;&#x5929;&#x5230;&#x4E86;.</textarea>
+      <div style="overflow-x:auto">
+        <table class="inspector-table" id="prepared-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>segment</th>
+              <th>kind</th>
+              <th>width</th>
+              <th>breakable</th>
+            </tr>
+          </thead>
+          <tbody id="prepared-tbody"></tbody>
+        </table>
+      </div>
+      <div class="stats" id="prepared-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="bridge">8. Bridge to Layout</h2>
+    <p>
+      The measured prepared state is the input to <code>layout()</code>. With
+      all widths cached, line breaking becomes pure arithmetic — walk segments,
+      accumulate widths, break when they exceed the container. No canvas calls,
+      no DOM reads, no string work. Drag the width to see live reflow powered
+      entirely by the cached measurements.
+    </p>
+
+    <div class="demo" id="demo-bridge">
+      <span class="demo-label">Measurement &rarr; Layout</span>
+      <textarea id="bridge-input" rows="2">The quick brown fox jumps over the lazy dog. AGI &#x6625;&#x5929;&#x5230;&#x4E86;. &#x0628;&#x062F;&#x0623;&#x062A; &#x0627;&#x0644;&#x0631;&#x062D;&#x0644;&#x0629; &#x1F680;</textarea>
+      <div class="slider-row">
+        <label for="bridge-width">width</label>
+        <input type="range" id="bridge-width" min="40" max="700" value="320">
+        <span class="val" id="bridge-width-val">320px</span>
+      </div>
+      <div class="line-render" id="bridge-render"></div>
+      <div class="stats" id="bridge-stats"></div>
+    </div>
+
+    <div class="callout">
+      <p>
+        <strong>The architectural payoff:</strong> <code>measurement.ts</code>
+        turns browser font knowledge into cached, corrected width facts.
+        <code>layout()</code> then does nothing but walk those numbers.
+        That separation is why Pretext can lay out hundreds of text blocks
+        in under a millisecond on every resize.
+      </p>
+    </div>
+
+    <h2 style="margin-top:56px">Further Reading</h2>
+    <p>
+      <a href="/demos/analysis-explorer" style="color:var(--accent)">Analysis Explorer</a> —
+      how raw text becomes semantic segments before measurement.
+    </p>
+    <p>
+      <a href="/demos/explorer" style="color:var(--accent)">Explorer</a> —
+      the full interactive tour from segmentation through layout.
+    </p>
+    <p>
+      <a href="/demos/index" style="color:var(--accent)">&larr; Back to demos</a>
+    </p>
+  </main>
+
+  <script type="module" src="./measurement-explorer.ts"></script>
+</body>
+</html>
