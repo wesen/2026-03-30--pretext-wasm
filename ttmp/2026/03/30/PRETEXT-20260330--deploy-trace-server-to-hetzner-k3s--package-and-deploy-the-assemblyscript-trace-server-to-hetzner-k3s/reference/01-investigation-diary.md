@@ -446,3 +446,89 @@ Current validation status after this step:
 - container health status: healthy
 - `bun test`: passed
 - `bun run check`: passed with the same three pre-existing warnings already noted elsewhere in the repo
+
+## Step 5: Add The GHCR Publish Workflow
+
+With the image contract validated locally, I added the GitHub Actions workflow that will build and publish the trace-server image. I kept this as a separate implementation slice because build-and-publish automation is operationally distinct from local packaging.
+
+I chose a dedicated package name instead of publishing over the repo-root image identity. The image is a different runtime artifact from the npm package and from the static explorer assets, so it should have its own GHCR address:
+
+- `ghcr.io/<owner>/2026-03-30--pretext-wasm-trace-server`
+
+The workflow now does four important things:
+
+- installs dependencies on a clean runner,
+- runs the repo's existing checks and tests,
+- builds and smoke-tests the trace-server container locally in CI,
+- pushes immutable and operator-friendly tags on `main`.
+
+### What I did
+
+- Added `.github/workflows/publish-trace-server-image.yaml`.
+- Chose tags:
+  - `sha-<git-sha>`
+  - `main`
+  - `latest`
+- Added a CI-local container startup and smoke validation before any push.
+
+Commands run:
+
+```bash
+sed -n '1,260p' /home/manuel/code/wesen/2026-03-27--mysql-ide/.github/workflows/publish-image.yaml
+apply_patch ...
+```
+
+### Why
+
+- The Hetzner K3s docs prefer a clean source-repo -> GHCR -> GitOps -> Argo path.
+- The trace server deserves a dedicated image name because operators will reason about it separately from the library package.
+- I wanted CI to fail before a push if the container starts but the API contract is broken.
+
+### What worked
+
+- The `mysql-ide` workflow provided a solid local precedent for the GHCR metadata and tagging structure.
+- Reusing the new smoke script keeps local validation and CI validation aligned.
+
+### What didn't work
+
+- There was no existing workflow in this repo to extend directly, so the file had to be created from scratch.
+
+### What I learned
+
+- The cleanest stable naming choice is a separate GHCR package under the same owner rather than overloading the repository package identity.
+
+### What was tricky to build
+
+- The only subtle part was avoiding a flaky smoke step. I added an explicit readiness loop against `/health` before running the full smoke request.
+
+### What warrants a second pair of eyes
+
+- Whether the team eventually wants a second job that opens a GitOps PR automatically after publishing. I intentionally left that out of the first cut so the initial rollout path stays explicit.
+
+### What should be done in the future
+
+- Wire the Hetzner GitOps repo to pin `ghcr.io/<owner>/2026-03-30--pretext-wasm-trace-server:sha-<git-sha>`.
+- Decide later whether to automate the GitOps PR bump or keep it manual.
+
+### Code review instructions
+
+- Review `.github/workflows/publish-trace-server-image.yaml`.
+- Confirm that the workflow smoke-tests the built image before any publish step.
+- Confirm that only `main` pushes publish tags, while pull requests only validate.
+
+### Technical details
+
+Workflow shape:
+
+```text
+checkout
+  -> npm ci
+  -> bun run check
+  -> bun test
+  -> docker build (local smoke image)
+  -> docker run + /health wait loop
+  -> trace smoke request
+  -> docker metadata
+  -> GHCR login on non-PR events
+  -> buildx push on main
+```

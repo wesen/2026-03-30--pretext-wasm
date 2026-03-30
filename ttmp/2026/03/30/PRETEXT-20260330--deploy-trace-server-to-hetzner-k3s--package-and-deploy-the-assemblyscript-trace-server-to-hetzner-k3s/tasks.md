@@ -9,8 +9,8 @@
 - [x] Implement source-side trace-server container packaging
 - [x] Promote `assemblyscript` to a runtime dependency for the trace server image
 - [x] Add a local container smoke-validation path for `/health`
-- [ ] Add GHCR publishing workflow for the trace-server image
-- [ ] Choose stable image naming and tag conventions for the trace-server image
+- [x] Add GHCR publishing workflow for the trace-server image
+- [x] Choose stable image naming and tag conventions for the trace-server image
 - [ ] Add Hetzner K3s namespace, deployment, service, ingress, and Argo `Application`
 - [ ] Add Vault-backed Traefik basic-auth resources for the trace-server ingress
 - [ ] Add Vault policy/role entries and a replayable secret-seeding helper for the shared password

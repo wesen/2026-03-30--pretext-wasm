@@ -1,0 +1,106 @@
+name: publish-trace-server-image
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-trace-server-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run typecheck and lint
+        run: bun run check
+
+      - name: Run tests
+        run: bun test
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build local trace-server image for smoke testing
+        run: docker build -f Dockerfile.trace-server -t pretext-trace-server:ci .
+
+      - name: Start local trace-server container
+        run: docker run --rm -d --name pretext-trace-server-ci -p 3047:3037 pretext-trace-server:ci
+
+      - name: Wait for local trace-server container to become healthy enough for smoke testing
+        run: |
+          for attempt in $(seq 1 20); do
+            if AS_TRACE_PORT=3047 node scripts/trace-server-healthcheck.mjs; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "trace-server container did not become ready in time" >&2
+          docker logs pretext-trace-server-ci || true
+          exit 1
+
+      - name: Smoke test trace-server container
+        run: AS_TRACE_BASE_URL=http://127.0.0.1:3047 node scripts/trace-server-smoke.mjs
+
+      - name: Stop local trace-server container
+        if: always()
+        run: docker stop pretext-trace-server-ci || true
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/2026-03-30--pretext-wasm-trace-server
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=main,enable={{is_default_branch}}
+            type=raw,value=latest,enable={{is_default_branch}}
+          labels: |
+            org.opencontainers.image.title=pretext-trace-server
+            org.opencontainers.image.description=AssemblyScript trace server for the Pretext demos
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push trace-server image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile.trace-server
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
