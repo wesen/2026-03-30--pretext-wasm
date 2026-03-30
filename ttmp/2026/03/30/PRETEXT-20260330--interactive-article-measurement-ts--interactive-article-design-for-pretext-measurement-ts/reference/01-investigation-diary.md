@@ -274,6 +274,92 @@ Remote verification:
 [f]	PRETEXT-20260330 Measurement.ts Interactive Article
 ```
 
+## Step 3: Implement The Interactive Measurement-Explorer Demo Page
+
+After the design doc and ticket were complete, the next step was to build the actual interactive demo page described in the brief. The goal was to create a self-contained article-style page that walks the reader through every stage of `measurement.ts` with live, editable demos.
+
+### Prompt Context
+
+**User prompt (verbatim):** "Now do it for @ttmp/2026/03/30/PRETEXT-20260330--interactive-article-measurement-ts--interactive-article-design-for-pretext-measurement-ts/ in a similar fashion."
+
+**Assistant interpretation:** Build the interactive demo page from the design brief, following the analysis-explorer patterns but focused entirely on the measurement pipeline.
+
+**Inferred user intent:** Turn the measurement design document into a working interactive article.
+
+**Commit:** `f82aac4 :art: Add measurement-explorer interactive demo page`
+
+### What I did
+
+- Created `pages/demos/measurement-explorer.html` with full article structure, narrative prose, and CSS styling matching the existing explorer/analysis-explorer visual language.
+- Created `pages/demos/measurement-explorer.ts` with eight interactive demo modules:
+  1. **Canvas vs DOM** — benchmark comparing DOM reflow measurement against canvas.measureText() for 200 text blocks.
+  2. **Cache warm-up** — cold vs warm cache visualization showing cache misses/hits/unique segments/total segments with clear/remeasure controls.
+  3. **Engine profile** — shows the four runtime-detected EngineProfile flags for the current browser, with descriptions.
+  4. **Segment widths** — segment chips with width bars; click a segment to see detailed breakdown including raw width, corrected width, emoji correction, CJK status, grapheme widths, and prefix widths.
+  5. **Emoji correction microscope** — font-size slider comparing canvas vs DOM width for five different emoji (simple, rocket, heart with variation selector, flag, ZWJ family), showing the correction delta per emoji.
+  6. **Grapheme vs prefix widths** — toggle between individual grapheme width bars and cumulative prefix width staircase, with sum-vs-total comparison showing floating-point error.
+  7. **Prepared state inspector** — table showing every segment's text, kind, width, and breakability in the prepared arrays.
+  8. **Bridge to layout** — live line-breaking with width slider, demonstrating that layout() runs purely from the cached measurements.
+- Added the page to `pages/demos/index.html` as the second card after analysis-explorer.
+- Imported measurement internals directly from `src/measurement.ts` (getMeasureContext, getSegmentMetrics, getEngineProfile, getFontMeasurementState, getCorrectedSegmentWidth, getSegmentGraphemeWidths, getSegmentGraphemePrefixWidths, etc.) for the detailed inspection demos.
+
+### Why
+
+- The design doc specified these demo modules (A through E plus bridge).
+- Importing measurement internals directly was the fastest path and acceptable since the demo is presentation-layer code, not the library's public API.
+- The emoji correction microscope is the "flagship demo" the design doc called for — it's concrete, surprising, and easy to visualize.
+
+### What worked
+
+- The measurement.ts exports are well-structured enough that every demo module could be built by importing the actual functions rather than duplicating logic.
+- The emoji correction comparison produces visually interesting results showing real canvas-vs-DOM discrepancies, especially at small font sizes.
+- The grapheme-vs-prefix width comparison clearly demonstrates floating-point error accumulation, which validates the design doc's claim about why both representations exist.
+- TypeScript check passed cleanly after fixing unused imports and variables.
+- The page loads and serves correctly from `bun start`.
+
+### What didn't work
+
+- Initial TypeScript had six errors: unused imports (`prepare`, `layout`, `PreparedText`, `parseFontSize`), an unused `width` variable in the detail panel, and an unused `maxW` in the emoji demo. All were fixed before commit.
+
+### What I learned
+
+- The emoji correction demo is genuinely interesting across different emoji types — ZWJ family emoji, flag emoji, and simple emoji all show different correction patterns.
+- The cache warm-up demo is a simple but effective way to show the value of the two-level cache.
+- Engine profile detection is a subtle but important piece that readers need to understand measurement is not "one width fits all browsers."
+
+### What was tricky to build
+
+- The segment detail panel (click-to-inspect) needed to carefully import and call the measurement functions in the right order to show raw vs corrected width, grapheme splits, and prefix splits for a single selected segment.
+- The emoji correction demo measures each emoji in both canvas and a temporary DOM span at the current font size, which requires careful DOM cleanup.
+
+### What warrants a second pair of eyes
+
+- Whether the cache simulation accurately represents the real cold/warm behavior, since we can't directly observe the internal cache state without modifying the library.
+- Whether the emoji correction results are interesting enough on Safari (where correction is typically zero) to warrant the demo space.
+
+### What should be done in the future
+
+- Consider adding a "multi-font" mode to the cache demo showing how different fonts maintain separate caches.
+- The emoji correction demo could add a note explaining which browsers show non-zero correction.
+- The grapheme/prefix demo could add a comparison mode showing both visualizations side by side.
+
+### Code review instructions
+
+- Start with `pages/demos/measurement-explorer.html` for the article structure and narrative.
+- Then review `pages/demos/measurement-explorer.ts` for the demo implementations.
+- Pay special attention to the emoji correction demo — verify it produces reasonable results in Chrome and Safari.
+- Check that the measurement.ts imports are used correctly.
+
+### Technical details
+
+Files created:
+- `pages/demos/measurement-explorer.html` (~27KB)
+- `pages/demos/measurement-explorer.ts` (~24KB)
+
+Files modified:
+- `pages/demos/index.html` — added measurement-explorer card after analysis-explorer
+- Ticket `tasks.md` — marked implementation tasks complete
+
 ## Usage Examples
 
 Use this diary when:
