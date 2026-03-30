@@ -263,6 +263,90 @@ Remote verification:
 [f]	PRETEXT-20260330 Analysis.ts Interactive Article
 ```
 
+## Step 3: Implement The Interactive Analysis-Explorer Demo Page
+
+After the design doc and ticket were complete, the next step was to build the actual interactive demo page described in the brief. The goal was to create a self-contained article-style page that walks the reader through every stage of `analysis.ts` with live, editable demos.
+
+### Prompt Context
+
+**User prompt (verbatim):** "Work on docmgr ticket @ttmp/2026/03/30/PRETEXT-20260330--interactive-article-analysis-ts--interactive-article-design-for-pretext-analysis-ts/ and create an interactive analysis-explore demo page similar to @pages/demos/explorer.html but to make a dynamic document for the analysis pass, in depth."
+
+**Assistant interpretation:** Build the interactive demo page from the design brief, following the existing explorer.html/ts patterns but focused entirely on the analysis pipeline.
+
+**Inferred user intent:** Turn the design document into a working interactive article that a reader can use to understand how `analysis.ts` works.
+
+**Commit:** `4cef397 :art: Add analysis-explorer interactive demo page`
+
+### What I did
+
+- Created `pages/demos/analysis-explorer.html` with full article structure, narrative prose, and CSS styling matching the existing explorer page visual language.
+- Created `pages/demos/analysis-explorer.ts` with six interactive demo modules:
+  1. **Normalization demo** — side-by-side raw vs normalized text with invisible character reveal toggle and normal/pre-wrap mode switch.
+  2. **Pipeline stepper** — walks through three stages (Intl.Segmenter raw output → break-kind split → final merged result) with clickable stage buttons.
+  3. **Break-kind classifier** — shows the eight break kinds with color-coded segment chips and per-kind counts.
+  4. **Merge-pass gallery** — nine curated multilingual presets (URL/query, Arabic punctuation, CJK kinsoku, numeric/time, NBSP glue, soft hyphens, pre-wrap spaces, escaped quotes, mixed script) showing before/after merge comparison.
+  5. **Analysis object inspector** — full parallel-array table (texts[], kinds[], starts[], isWordLike[]) plus chunk visualization.
+  6. **Bridge to measurement** — segment width bars and live line-breaking with width slider, connecting analysis output to the layout result.
+- Added the page to `pages/demos/index.html` as the first card in the grid.
+- Built a presentation-layer `explainAnalysisStages()` helper that mirrors the analysis pipeline stages locally for visualization, using `Intl.Segmenter` and a local break-kind classifier, without importing private helpers from `analysis.ts`.
+- Used the real `analyzeText()` export for the final stage and all demos that show the actual analysis result.
+
+### Why
+
+- The design doc specified these exact demo modules (A through D) plus narrative structure.
+- The presentation-layer approach avoids coupling demo code to internal analysis.ts helpers, as the design doc recommended.
+- The existing explorer.html patterns (segment chips, stats rows, slider controls, line rendering) were reused for visual consistency.
+
+### What worked
+
+- The `analyzeText()` and `normalizeWhitespaceNormal()` exports from `analysis.ts` provided everything needed for the final-result demos.
+- The local `classifyBreakChar()` and `splitByBreakKind()` functions mirror the internal analysis.ts behavior accurately for the intermediate stage visualization.
+- The gallery presets cover all five merge-pass families from the design doc: punctuation attachment, script-specific context, product-shaped runs, non-breaking glue, and whitespace modes.
+- TypeScript check passed cleanly (only pre-existing warnings in unrelated files).
+- The page loads and serves correctly from `bun start`.
+
+### What didn't work
+
+- Initial TypeScript had three errors: an unused `PreparedTextWithSegments` import, an unused `escapeForDisplay` function, and an `HTMLCollection` iteration that needed `Array.from()`. All were fixed before commit.
+
+### What I learned
+
+- The presentation-layer explainer approach works well: you can show meaningful intermediate stages without depending on private library internals.
+- Nine gallery presets is a good number — each one justifies a different merge-pass family without being overwhelming.
+
+### What was tricky to build
+
+- Deciding how to show the "before merge" state without access to the internal intermediate representation. The solution was to show the break-kind split stage (after Intl.Segmenter + break-kind classification, before any merging) as the "before" view.
+- Getting the invisible character reveal to work correctly with mixed content (combining marks, zero-width characters, etc.) while keeping the display readable.
+
+### What warrants a second pair of eyes
+
+- The gallery preset texts for Arabic and CJK — verify they are natural/sensible examples.
+- Whether three pipeline stages (Intl.Segmenter → break-kind split → final) is enough, or whether showing individual merge passes would be more educational.
+
+### What should be done in the future
+
+- Consider adding animation/transition between pipeline stages to make the merge process more visible.
+- Consider adding a "diff highlight" mode that marks which segments changed between stages.
+- The bridge demo could show the prepare() timing split (analysis vs measurement) as the performance demo in the original explorer does.
+
+### Code review instructions
+
+- Start with `pages/demos/analysis-explorer.html` for the article structure and narrative.
+- Then review `pages/demos/analysis-explorer.ts` for the demo implementations.
+- Verify that the gallery presets produce sensible before/after comparisons.
+- Check that the page card in `pages/demos/index.html` is positioned correctly.
+
+### Technical details
+
+Files created:
+- `pages/demos/analysis-explorer.html` (808 lines, ~27KB)
+- `pages/demos/analysis-explorer.ts` (725 lines, ~23KB)
+
+Files modified:
+- `pages/demos/index.html` — added analysis-explorer card as first grid item
+- Ticket `tasks.md` — marked implementation tasks complete
+
 ## Usage Examples
 
 Use this diary when:

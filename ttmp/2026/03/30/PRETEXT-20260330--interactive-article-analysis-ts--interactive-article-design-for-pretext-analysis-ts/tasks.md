@@ -19,4 +19,4 @@
 - [x] Implement interactive line-breaking demo tied to analysis output
 - [x] Add page to demos index.html
 - [x] Wire narrative prose between demos
-- [ ] Commit and update diary
+- [x] Commit and update diary
