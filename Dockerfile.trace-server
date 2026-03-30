@@ -1,0 +1,27 @@
+FROM node:22-bookworm-slim
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV HOST=0.0.0.0
+ENV PORT=3037
+
+LABEL org.opencontainers.image.title="pretext-trace-server" \
+      org.opencontainers.image.description="AssemblyScript trace server for the Pretext demos" \
+      org.opencontainers.image.source="https://github.com/wesen/2026-03-30--pretext-wasm"
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
+COPY pages/demos/assemblyscript-trace.html ./pages/demos/assemblyscript-trace.html
+COPY scripts/assemblyscript-trace-server.mjs ./scripts/assemblyscript-trace-server.mjs
+COPY scripts/trace-server-healthcheck.mjs ./scripts/trace-server-healthcheck.mjs
+
+USER node
+
+EXPOSE 3037
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["node", "scripts/trace-server-healthcheck.mjs"]
+
+CMD ["node", "scripts/assemblyscript-trace-server.mjs"]
