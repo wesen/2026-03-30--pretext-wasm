@@ -1,0 +1,862 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AssemblyScript Trace</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    color-scheme: light dark;
+    --page: #f6f2eb;
+    --panel: #fffdfa;
+    --panel-2: #f7f3ed;
+    --ink: #1f1b17;
+    --muted: #6c645c;
+    --rule: #d8cec3;
+    --accent: #955f3b;
+    --accent-2: #534ab7;
+    --ok-bg: #e1f5ee;
+    --ok-ink: #0f6e56;
+    --warn-bg: #faeeda;
+    --warn-ink: #854f0b;
+    --err-bg: #fde8e8;
+    --err-ink: #a12727;
+    --shadow: 0 18px 40px rgb(54 40 23 / 0.08);
+    --font-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --font-serif: Georgia, "Times New Roman", serif;
+    --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #151311;
+      --panel: #1d1916;
+      --panel-2: #241f1a;
+      --ink: #f2ede6;
+      --muted: #b0a79d;
+      --rule: #3b332c;
+      --accent: #c9926f;
+      --accent-2: #b3adf1;
+      --ok-bg: #0d4b3e;
+      --ok-ink: #b8ead9;
+      --warn-bg: #5a360d;
+      --warn-ink: #f7cf8a;
+      --err-bg: #5b2222;
+      --err-ink: #ffc8c8;
+      --shadow: 0 18px 48px rgb(0 0 0 / 0.28);
+    }
+  }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--page) 88%, white 12%) 0%, var(--page) 100%);
+    color: var(--ink);
+    font-family: var(--font-sans);
+  }
+  .page {
+    width: min(1180px, calc(100vw - 28px));
+    margin: 0 auto;
+    padding: 28px 0 48px;
+  }
+  .eyebrow {
+    margin: 0 0 8px;
+    font: 12px/1.2 var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  h1 {
+    margin: 0;
+    font: 700 40px/1.02 var(--font-serif);
+    letter-spacing: -0.02em;
+  }
+  .intro {
+    margin: 14px 0 0;
+    max-width: 78ch;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+  .notice {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--rule) 75%);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--panel) 88%, var(--panel-2) 12%);
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .panel {
+    margin-top: 22px;
+    padding: 18px;
+    border: 1px solid var(--rule);
+    border-radius: 22px;
+    background: var(--panel);
+    box-shadow: var(--shadow);
+  }
+  .controls-grid {
+    display: grid;
+    grid-template-columns: 1.25fr 0.75fr;
+    gap: 16px;
+    align-items: start;
+  }
+  .field-label {
+    display: block;
+    margin: 0 0 8px;
+    font: 600 12px/1.2 var(--font-sans);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .control-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .control-row--wide {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  textarea,
+  select,
+  input,
+  button {
+    border-radius: 14px;
+    border: 1px solid var(--rule);
+    background: color-mix(in srgb, var(--panel) 86%, var(--panel-2) 14%);
+    color: var(--ink);
+    font: 500 14px/1.4 var(--font-sans);
+  }
+  textarea,
+  select,
+  input {
+    width: 100%;
+    padding: 12px 14px;
+  }
+  textarea {
+    min-height: 270px;
+    resize: vertical;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  button {
+    padding: 12px 16px;
+    cursor: pointer;
+    background: color-mix(in srgb, var(--accent) 92%, white 8%);
+    color: white;
+    font-weight: 700;
+    border-color: color-mix(in srgb, var(--accent) 85%, black 15%);
+    transition: transform 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+  }
+  button:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 12px 28px rgb(84 49 23 / 0.2);
+  }
+  button:disabled {
+    opacity: 0.7;
+    cursor: progress;
+  }
+  .button-row {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .ghost-button {
+    background: transparent;
+    color: var(--ink);
+    border-color: var(--rule);
+    box-shadow: none;
+  }
+  .status-line {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    margin-top: 12px;
+  }
+  .status-text {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .pill-row,
+  .stats-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    font: 600 12px/1.2 var(--font-sans);
+    letter-spacing: 0.01em;
+  }
+  .pill--ok { background: var(--ok-bg); color: var(--ok-ink); }
+  .pill--warn { background: var(--warn-bg); color: var(--warn-ink); }
+  .pill--err { background: var(--err-bg); color: var(--err-ink); }
+  .stat {
+    min-width: 120px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--panel) 82%, var(--panel-2) 18%);
+  }
+  .stat-value {
+    display: block;
+    font: 700 18px/1.1 var(--font-sans);
+  }
+  .stat-label {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .sidebar-card {
+    padding: 14px;
+    border: 1px solid var(--rule);
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--panel) 72%, var(--panel-2) 28%);
+  }
+  .sidebar-card + .sidebar-card { margin-top: 12px; }
+  .sidebar-card h2 {
+    margin: 0;
+    font: 700 16px/1.2 var(--font-sans);
+  }
+  .sidebar-card p,
+  .sidebar-card li {
+    margin: 8px 0 0;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+  .sidebar-card ul {
+    margin: 8px 0 0;
+    padding-left: 18px;
+  }
+  .pipeline {
+    padding: 0.5rem 0 0;
+  }
+  .stage-label {
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 6px;
+  }
+  .stage-desc {
+    font-family: var(--font-sans);
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 10px;
+    line-height: 1.55;
+  }
+  .code-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 6px;
+  }
+  .code-full {
+    margin-bottom: 6px;
+  }
+  .code-block {
+    background: color-mix(in srgb, var(--panel-2) 84%, var(--panel) 16%);
+    border-radius: 18px;
+    padding: 14px 16px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 1.65;
+    overflow: auto;
+    white-space: pre;
+    color: var(--ink);
+    border: 1px solid color-mix(in srgb, var(--rule) 85%, var(--accent) 15%);
+    position: relative;
+    min-height: 120px;
+  }
+  .code-block .tag {
+    position: sticky;
+    float: right;
+    top: 6px;
+    right: 0;
+    font-family: var(--font-sans);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 4px;
+    letter-spacing: 0.03em;
+    margin-left: 8px;
+  }
+  .tag-as    { background: #eeedfe; color: #534ab7; }
+  .tag-wat   { background: #e1f5ee; color: #0f6e56; }
+  .tag-wasm  { background: #e6f1fb; color: #185fa5; }
+  .tag-trace { background: #faeeda; color: #854f0b; }
+  .tag-asm   { background: #f7e7f7; color: #8b3d88; }
+  @media (prefers-color-scheme: dark) {
+    .tag-as    { background: #3c3489; color: #cecaf8; }
+    .tag-wat   { background: #0d4b3e; color: #b8ead9; }
+    .tag-wasm  { background: #153e6b; color: #b8d7f7; }
+    .tag-trace { background: #5a360d; color: #f7cf8a; }
+    .tag-asm   { background: #5c2a5a; color: #f5c9f4; }
+  }
+  .arrow-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 0;
+    gap: 8px;
+  }
+  .arrow-label {
+    font-family: var(--font-sans);
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .kw  { color: #534ab7; }
+  .fn  { color: #185fa5; }
+  .ty  { color: #0f6e56; }
+  .num { color: #854f0b; }
+  .cm  { color: var(--muted); }
+  .str { color: #993556; }
+  .reg { color: #d85a30; }
+  .op  { color: #639922; }
+  @media (prefers-color-scheme: dark) {
+    .kw  { color: #afa9ec; }
+    .fn  { color: #85b7eb; }
+    .ty  { color: #74ddb8; }
+    .num { color: #fac775; }
+    .str { color: #ed93b1; }
+    .reg { color: #f0997b; }
+    .op  { color: #97c459; }
+  }
+  details {
+    margin-top: 14px;
+    border: 1px solid var(--rule);
+    border-radius: 16px;
+    padding: 0 14px 12px;
+    background: color-mix(in srgb, var(--panel) 70%, var(--panel-2) 30%);
+  }
+  summary {
+    cursor: pointer;
+    padding: 12px 0;
+    font-weight: 700;
+  }
+  .error-panel {
+    margin-top: 18px;
+    padding: 16px;
+    border-radius: 18px;
+    border: 1px solid color-mix(in srgb, var(--err-ink) 30%, var(--rule) 70%);
+    background: color-mix(in srgb, var(--err-bg) 80%, var(--panel) 20%);
+  }
+  .error-panel h2 {
+    margin: 0 0 8px;
+    font: 700 18px/1.2 var(--font-sans);
+    color: var(--err-ink);
+  }
+  .error-panel p {
+    margin: 0;
+    line-height: 1.55;
+    color: var(--err-ink);
+  }
+  .hidden { display: none !important; }
+  @media (max-width: 980px) {
+    .controls-grid,
+    .code-row {
+      grid-template-columns: 1fr;
+    }
+    .control-row,
+    .control-row--wide {
+      grid-template-columns: 1fr;
+    }
+    .button-row {
+      justify-content: stretch;
+    }
+    .button-row > * {
+      flex: 1 1 auto;
+    }
+    .page {
+      width: min(100vw - 18px, 1180px);
+      padding-top: 18px;
+    }
+  }
+</style>
+</head>
+<body>
+  <main class="page">
+    <p class="eyebrow">Pretext · Tooling</p>
+    <h1>AssemblyScript → native assembly trace</h1>
+    <p class="intro">
+      Edit AssemblyScript, compile it, inspect the generated WAT and wasm bytes,
+      and then see the native x86-64 disassembly produced by the local Node/V8 backend.
+      The final assembly is machine- and engine-specific, so it will change across CPUs,
+      Node versions, and V8 flags.
+    </p>
+    <div class="notice">
+      This page can run from a static server, but the trace step needs the local API server.
+      Start it with <code>node scripts/assemblyscript-trace-server.mjs</code>. By default the page
+      talks to <code>http://127.0.0.1:3037</code>, or to the current origin when the page is served directly by that server.
+    </div>
+
+    <section class="panel">
+      <div class="controls-grid">
+        <div>
+          <div class="control-row">
+            <label>
+              <span class="field-label">Example</span>
+              <select id="example-select"></select>
+            </label>
+            <label>
+              <span class="field-label">Export to inspect</span>
+              <select id="export-select"></select>
+            </label>
+          </div>
+          <label>
+            <span class="field-label">AssemblyScript input</span>
+            <textarea id="source-input" spellcheck="false"></textarea>
+          </label>
+          <div class="status-line">
+            <div>
+              <div id="status-text" class="status-text">Idle.</div>
+              <div id="status-pills" class="pill-row" style="margin-top:8px"></div>
+            </div>
+            <div class="button-row">
+              <button id="reset-button" class="ghost-button" type="button">Reset</button>
+              <button id="trace-button" type="button">Trace pipeline</button>
+            </div>
+          </div>
+          <div id="stats-row" class="stats-row" style="margin-top:14px"></div>
+        </div>
+
+        <div>
+          <div class="sidebar-card">
+            <h2>API endpoint</h2>
+            <p>Use the default local trace server or point the page at another origin.</p>
+            <label style="display:block;margin-top:10px">
+              <span class="field-label">Base URL</span>
+              <input id="api-origin" type="text" autocomplete="off">
+            </label>
+            <div class="button-row" style="justify-content:flex-start;margin-top:10px">
+              <button id="health-button" class="ghost-button" type="button">Check server</button>
+            </div>
+          </div>
+          <div class="sidebar-card">
+            <h2>What this shows</h2>
+            <ul>
+              <li>AssemblyScript source and emitted WebAssembly text.</li>
+              <li>The wasm binary in a compact hex dump.</li>
+              <li>V8 compilation events for the selected export.</li>
+              <li>Liftoff baseline assembly and TurboFan optimized assembly when tier-up succeeds.</li>
+            </ul>
+          </div>
+          <div class="sidebar-card">
+            <h2>Limits</h2>
+            <ul>
+              <li>Only exported functions can be selected.</li>
+              <li>TurboFan output requires a successful repeated call into the export.</li>
+              <li>Final assembly comes from the local Node/V8 engine, not a canonical backend-independent lowering.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="error-panel" class="error-panel hidden" aria-live="polite">
+      <h2>Trace failed</h2>
+      <p id="error-message"></p>
+      <div id="error-code" class="code-block" style="margin-top:12px"></div>
+    </section>
+
+    <section id="pipeline-panel" class="panel hidden">
+      <div class="pipeline">
+        <div class="stage-label">Stage 1 — source to wasm</div>
+        <div class="stage-desc">AssemblyScript compiles to WebAssembly text and binary. The page shows the exact WAT and the beginning of the wasm byte stream.</div>
+        <div class="code-row">
+          <div class="code-block"><span class="tag tag-as">AssemblyScript</span><div id="source-view"></div></div>
+          <div class="code-block"><span class="tag tag-wat">WAT</span><div id="wat-view"></div></div>
+        </div>
+        <div class="code-full">
+          <div class="code-block"><span class="tag tag-wasm">wasm bytes</span><div id="wasm-view"></div></div>
+        </div>
+
+        <div class="arrow-row">
+          <svg width="16" height="28" viewBox="0 0 16 28" aria-hidden="true"><path d="M8 2 L8 22 M3 17 L8 24 L13 17" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="arrow-label">Node/V8 compiles the selected wasm export and emits disassembly</span>
+        </div>
+
+        <div class="stage-label">Stage 2 — engine compilation trace</div>
+        <div class="stage-desc">Compilation events and runtime facts captured from the local trace server.</div>
+        <div class="code-full">
+          <div class="code-block"><span class="tag tag-trace">Trace</span><div id="trace-view"></div></div>
+        </div>
+
+        <div class="arrow-row">
+          <svg width="16" height="28" viewBox="0 0 16 28" aria-hidden="true"><path d="M8 2 L8 22 M3 17 L8 24 L13 17" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="arrow-label">Baseline and optimized native code for the selected function</span>
+        </div>
+
+        <div class="stage-label">Stage 3 — native assembly</div>
+        <div class="stage-desc">Liftoff is V8's baseline wasm compiler. TurboFan appears after tier-up when the sample invocation succeeds.</div>
+        <div class="code-row">
+          <div class="code-block"><span class="tag tag-asm">Liftoff x86-64</span><div id="liftoff-view"></div></div>
+          <div class="code-block"><span class="tag tag-asm">TurboFan x86-64</span><div id="turbofan-view"></div></div>
+        </div>
+      </div>
+
+      <details>
+        <summary>Raw backend trace</summary>
+        <div class="code-block" style="margin-top:4px"><div id="raw-trace-view"></div></div>
+      </details>
+    </section>
+  </main>
+
+<script>
+(() => {
+  const EXAMPLES = {
+    add: {
+      label: 'add(a, b)',
+      source: `export function add(a: i32, b: i32): i32 {\n  return a + b\n}`,
+    },
+    clamp: {
+      label: 'clamp(x, lo, hi)',
+      source: `export function clamp(x: i32, lo: i32, hi: i32): i32 {\n  if (x < lo) return lo\n  if (x > hi) return hi\n  return x\n}`,
+    },
+    branchy: {
+      label: 'branchy score',
+      source: `export function score(a: i32, b: i32): i32 {\n  let total = a * 3 + b * 5\n  if ((total & 1) == 0) total += 7\n  if (a > b) total -= 2\n  return total\n}`,
+    },
+    loop: {
+      label: 'sumTo(n)',
+      source: `export function sumTo(n: i32): i32 {\n  let total = 0\n  for (let i = 0; i <= n; i++) {\n    total += i\n  }\n  return total\n}`,
+    },
+  }
+
+  const els = {
+    exampleSelect: document.getElementById('example-select'),
+    exportSelect: document.getElementById('export-select'),
+    sourceInput: document.getElementById('source-input'),
+    apiOrigin: document.getElementById('api-origin'),
+    traceButton: document.getElementById('trace-button'),
+    resetButton: document.getElementById('reset-button'),
+    healthButton: document.getElementById('health-button'),
+    statusText: document.getElementById('status-text'),
+    statusPills: document.getElementById('status-pills'),
+    statsRow: document.getElementById('stats-row'),
+    errorPanel: document.getElementById('error-panel'),
+    errorMessage: document.getElementById('error-message'),
+    errorCode: document.getElementById('error-code'),
+    pipelinePanel: document.getElementById('pipeline-panel'),
+    sourceView: document.getElementById('source-view'),
+    watView: document.getElementById('wat-view'),
+    wasmView: document.getElementById('wasm-view'),
+    traceView: document.getElementById('trace-view'),
+    liftoffView: document.getElementById('liftoff-view'),
+    turbofanView: document.getElementById('turbofan-view'),
+    rawTraceView: document.getElementById('raw-trace-view'),
+  }
+
+  const state = {
+    lastTrace: null,
+    tracing: false,
+  }
+
+  function escapeHtml(text) {
+    return text
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+  }
+
+  function formatMs(ms) {
+    if (!Number.isFinite(ms)) return '—'
+    if (ms < 0.1) return ms.toFixed(2) + 'ms'
+    if (ms < 10) return ms.toFixed(1) + 'ms'
+    return Math.round(ms) + 'ms'
+  }
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return bytes + 'B'
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + 'KB'
+    return (bytes / (1024 * 1024)).toFixed(2) + 'MB'
+  }
+
+  function makePill(label, variant) {
+    const span = document.createElement('span')
+    span.className = 'pill pill--' + variant
+    span.textContent = label
+    return span
+  }
+
+  function renderPills(entries) {
+    els.statusPills.innerHTML = ''
+    for (const entry of entries) els.statusPills.appendChild(makePill(entry.label, entry.variant))
+  }
+
+  function renderStats(entries) {
+    els.statsRow.innerHTML = ''
+    for (const entry of entries) {
+      const stat = document.createElement('div')
+      stat.className = 'stat'
+      stat.innerHTML = `<span class="stat-value">${escapeHtml(entry.value)}</span><span class="stat-label">${escapeHtml(entry.label)}</span>`
+      els.statsRow.appendChild(stat)
+    }
+  }
+
+  function highlightSource(code) {
+    return escapeHtml(code)
+      .replace(/\/\/([^\n]*)/g, '<span class="cm">//$1</span>')
+      .replace(/\b(export|function|return|if|else|for|while|let|const|class|new)\b/g, '<span class="kw">$1</span>')
+      .replace(/\b(i32|i64|f32|f64|bool|usize|isize|void)\b/g, '<span class="ty">$1</span>')
+      .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="num">$1</span>')
+      .replace(/(&quot;[^&]*&quot;|'[^']*')/g, '<span class="str">$1</span>')
+  }
+
+  function highlightWat(code) {
+    return escapeHtml(code)
+      .replace(/\((module|type|func|param|result|export|import|memory|table|global|local\.get|local\.set|local\.tee)\b/g, '(<span class="kw">$1</span>')
+      .replace(/\b(i32|i64|f32|f64|v128)\b/g, '<span class="ty">$1</span>')
+      .replace(/\b([if]\d+\.(?:add|sub|mul|div_s|div_u|lt_s|gt_s|eq|and|or|xor|shl|shr_s|shr_u))\b/g, '<span class="op">$1</span>')
+      .replace(/\$(\S+)/g, '<span class="fn">$$$1</span>')
+      .replace(/&quot;([^&]*)&quot;/g, '<span class="str">&quot;$1&quot;</span>')
+      .replace(/\b(\d+)\b/g, '<span class="num">$1</span>')
+  }
+
+  function highlightAsm(code) {
+    return escapeHtml(code)
+      .replace(/(^|\n)([^\n]*)/g, (match, prefix, line) => {
+        let out = line
+        out = out.replace(/\b(push|pop|movq|movl|leal|addl|subl|cmpq|call|jmp|jna|retl|nop|testb|test|shlq|shrq|leaq)\b/g, '<span class="kw">$1</span>')
+        out = out.replace(/\b(rax|rbx|rcx|rdx|rsi|rdi|rbp|rsp|r8|r9|r10|r11|r12|r13|r14|r15|eax|ebx|ecx|edx)\b/g, '<span class="reg">$1</span>')
+        out = out.replace(/\b(0x[0-9a-f]+|\d+)\b/gi, '<span class="num">$1</span>')
+        return prefix + out
+      })
+  }
+
+  function highlightTrace(code) {
+    return escapeHtml(code)
+      .replace(/\b(Liftoff|TurboFan|Node|V8|result|exports|compile|functionIndex|bodysize|codesize)\b/g, '<span class="kw">$1</span>')
+      .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="num">$1</span>')
+      .replace(/("[^"]+")/g, '<span class="str">$1</span>')
+  }
+
+  function populateExamples() {
+    els.exampleSelect.innerHTML = ''
+    for (const [key, entry] of Object.entries(EXAMPLES)) {
+      const option = document.createElement('option')
+      option.value = key
+      option.textContent = entry.label
+      els.exampleSelect.appendChild(option)
+    }
+  }
+
+  function defaultApiOrigin() {
+    const stored = localStorage.getItem('assemblyscript-trace-api-origin')
+    if (stored) return stored
+    if (window.location.port === '3037') return window.location.origin
+    return 'http://127.0.0.1:3037'
+  }
+
+  function currentApiBase() {
+    const value = els.apiOrigin.value.trim()
+    if (value.length > 0) return value.replace(/\/$/, '')
+    return defaultApiOrigin().replace(/\/$/, '')
+  }
+
+  function setStatus(text) {
+    els.statusText.textContent = text
+  }
+
+  function setError(message, code = '') {
+    els.errorPanel.classList.remove('hidden')
+    els.errorMessage.textContent = message
+    els.errorCode.innerHTML = code ? highlightTrace(code) : ''
+  }
+
+  function clearError() {
+    els.errorPanel.classList.add('hidden')
+    els.errorMessage.textContent = ''
+    els.errorCode.innerHTML = ''
+  }
+
+  function pickDefaultSource() {
+    const saved = localStorage.getItem('assemblyscript-trace-source')
+    if (saved && saved.trim().length > 0) return saved
+    return EXAMPLES.add.source
+  }
+
+  function syncExportSelect(exportsList, selectedName) {
+    const functionExports = exportsList.filter(entry => entry.kind === 'func')
+    els.exportSelect.innerHTML = ''
+    if (functionExports.length === 0) {
+      const option = document.createElement('option')
+      option.value = ''
+      option.textContent = 'No exported functions'
+      els.exportSelect.appendChild(option)
+      return
+    }
+    for (const entry of functionExports) {
+      const option = document.createElement('option')
+      option.value = entry.name
+      const signature = `${entry.name}(${entry.params.join(', ')})${entry.results.length ? ' → ' + entry.results.join(', ') : ''}`
+      option.textContent = signature
+      option.selected = entry.name === selectedName
+      els.exportSelect.appendChild(option)
+    }
+  }
+
+  function renderTrace(trace) {
+    const selected = trace.selectedExport
+    const compileEvents = trace.trace.compileEvents
+    const liftoff = trace.trace.disassembly.liftoff
+    const turbofan = trace.trace.disassembly.turbofan
+    const imports = trace.imports.map(entry => `${entry.module}.${entry.name} (${entry.kind})`)
+
+    els.pipelinePanel.classList.remove('hidden')
+    els.sourceView.innerHTML = highlightSource(els.sourceInput.value)
+    els.watView.innerHTML = highlightWat(trace.wat)
+    els.wasmView.innerHTML = highlightTrace(trace.wasmHex)
+
+    const traceLines = []
+    traceLines.push(`Node ${trace.engine.node} · V8 ${trace.engine.v8} · ${trace.engine.platform}/${trace.engine.arch}`)
+    traceLines.push(`selected export: ${selected.name}(${selected.params.join(', ')})${selected.results.length ? ' -> ' + selected.results.join(', ') : ''}`)
+    traceLines.push(`compile: ${formatMs(trace.compileMs)}`)
+    if (trace.trace.sampleArgs.invocable) {
+      traceLines.push(`sample args: ${trace.trace.sampleArgs.literals.join(', ')}`)
+    } else {
+      traceLines.push('sample args: export is not directly invocable from the page preset logic')
+    }
+    if (trace.trace.runtime) {
+      traceLines.push(`result: ${String(trace.trace.runtime.result)}`)
+      if (trace.trace.runtime.callError) traceLines.push(`callError: ${trace.trace.runtime.callError}`)
+    }
+    if (imports.length > 0) traceLines.push(`imports: ${imports.join(', ')}`)
+    traceLines.push('')
+    traceLines.push(...compileEvents.map(event => event.line))
+    els.traceView.innerHTML = highlightTrace(traceLines.join('\n'))
+
+    els.liftoffView.innerHTML = liftoff ? highlightAsm(liftoff.asm) : '<span class="cm">No Liftoff disassembly captured.</span>'
+    els.turbofanView.innerHTML = turbofan ? highlightAsm(turbofan.asm) : '<span class="cm">No TurboFan disassembly captured.</span>'
+    els.rawTraceView.innerHTML = highlightTrace(trace.trace.rawTrace || 'No raw trace available.')
+
+    renderStats([
+      { label: 'compile', value: formatMs(trace.compileMs) },
+      { label: 'wasm size', value: formatBytes(trace.wasmBytes) },
+      { label: 'exports', value: String(trace.exports.filter(entry => entry.kind === 'func').length) },
+      { label: 'Liftoff insns', value: liftoff ? String(liftoff.instructionCount) : '—' },
+      { label: 'TurboFan insns', value: turbofan ? String(turbofan.instructionCount) : '—' },
+      { label: 'events', value: String(compileEvents.length) },
+    ])
+
+    const pills = [
+      { label: `${selected.name} selected`, variant: 'ok' },
+      { label: trace.trace.sampleArgs.invocable ? 'sample call succeeded or attempted' : 'sample call skipped', variant: trace.trace.sampleArgs.invocable ? 'ok' : 'warn' },
+      { label: turbofan ? 'TurboFan captured' : 'TurboFan missing', variant: turbofan ? 'ok' : 'warn' },
+    ]
+    if (trace.trace.timedOut) pills.push({ label: 'trace timed out', variant: 'err' })
+    renderPills(pills)
+    syncExportSelect(trace.exports, selected.name)
+  }
+
+  async function requestJson(path, init = {}) {
+    const response = await fetch(path, init)
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.message || 'Request failed.')
+    return data
+  }
+
+  async function runTrace() {
+    if (state.tracing) return
+    state.tracing = true
+    els.traceButton.disabled = true
+    clearError()
+    setStatus('Tracing…')
+    renderPills([{ label: 'working', variant: 'warn' }])
+    localStorage.setItem('assemblyscript-trace-source', els.sourceInput.value)
+    localStorage.setItem('assemblyscript-trace-api-origin', els.apiOrigin.value.trim())
+
+    try {
+      const base = currentApiBase()
+      const trace = await requestJson(base + '/api/assemblyscript-trace', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          source: els.sourceInput.value,
+          exportName: els.exportSelect.value || null,
+        }),
+      })
+
+      if (!trace.ok) {
+        const errorText = [trace.message, trace.stderr, trace.stdout].filter(Boolean).join('\n\n')
+        throw new Error(errorText || 'Trace failed.')
+      }
+
+      state.lastTrace = trace
+      renderTrace(trace)
+      setStatus('Trace complete.')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setStatus('Trace failed.')
+      setError(message, 'Check that the API server is reachable and that the source exports at least one function.')
+      renderPills([{ label: 'trace failed', variant: 'err' }])
+    } finally {
+      els.traceButton.disabled = false
+      state.tracing = false
+    }
+  }
+
+  async function checkHealth() {
+    clearError()
+    setStatus('Checking server…')
+    try {
+      const health = await requestJson(currentApiBase() + '/health')
+      renderPills([
+        { label: 'server reachable', variant: 'ok' },
+        { label: `${health.node} / V8 ${health.v8}`, variant: 'warn' },
+      ])
+      setStatus(`Server ready on ${currentApiBase()}.`)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setStatus('Server check failed.')
+      setError(message, `Expected a server at ${currentApiBase()}`)
+      renderPills([{ label: 'server unreachable', variant: 'err' }])
+    }
+  }
+
+  function resetToExample(key) {
+    const entry = EXAMPLES[key] || EXAMPLES.add
+    els.sourceInput.value = entry.source
+    els.exportSelect.innerHTML = ''
+    localStorage.setItem('assemblyscript-trace-source', entry.source)
+  }
+
+  function boot() {
+    populateExamples()
+    els.apiOrigin.value = defaultApiOrigin()
+    els.sourceInput.value = pickDefaultSource()
+    els.exampleSelect.value = 'add'
+    syncExportSelect([], '')
+    renderPills([{ label: 'idle', variant: 'warn' }])
+    renderStats([])
+
+    els.exampleSelect.addEventListener('change', () => {
+      resetToExample(els.exampleSelect.value)
+    })
+    els.traceButton.addEventListener('click', runTrace)
+    els.healthButton.addEventListener('click', checkHealth)
+    els.resetButton.addEventListener('click', () => resetToExample(els.exampleSelect.value))
+    els.exportSelect.addEventListener('change', () => {
+      if (state.lastTrace) runTrace()
+    })
+
+    checkHealth().then(() => runTrace()).catch(() => {})
+  }
+
+  boot()
+})()
+</script>
+</body>
+</html>

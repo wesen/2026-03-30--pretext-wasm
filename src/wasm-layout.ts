@@ -2,7 +2,6 @@ import type { SegmentBreakKind } from './analysis.ts'
 import type { PreparedText } from './layout.ts'
 import { getEngineProfile } from './measurement.ts'
 import { instantiate as instantiateWasmBindings } from './generated/pretext-layout.js'
-import wasmAssetUrl from './generated/pretext-layout.wasm'
 
 type InternalPreparedText = PreparedText & {
   widths: number[]
@@ -204,14 +203,16 @@ async function createRuntime(): Promise<PretextWasmLayout> {
 }
 
 async function loadWasmModule(): Promise<WebAssembly.Module> {
+  const wasmUrl = new URL('./generated/pretext-layout.wasm', import.meta.url)
+
   if (typeof window === 'undefined') {
     const dynamicImport = Function('specifier', 'return import(specifier)') as <T>(specifier: string) => Promise<T>
-    const { readFile } = await dynamicImport<{ readFile(path: string): Promise<Uint8Array> }>('node:fs/promises')
-    const bytes = await readFile(wasmAssetUrl)
+    const { readFile } = await dynamicImport<{ readFile(path: URL): Promise<Uint8Array> }>('node:fs/promises')
+    const bytes = await readFile(wasmUrl)
     return WebAssembly.compile(bytes)
   }
 
-  const response = await fetch(wasmAssetUrl)
+  const response = await fetch(wasmUrl)
   if (!response.ok) {
     throw new Error(`Failed to load pretext wasm: ${response.status} ${response.statusText}`)
   }
