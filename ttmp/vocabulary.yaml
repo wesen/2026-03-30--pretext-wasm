@@ -13,6 +13,10 @@ topics:
       description: Browser parity, accuracy sweeps, and diagnostics
     - slug: intern-onboarding
       description: Intern onboarding and architecture orientation
+    - slug: assemblyscript
+      description: AssemblyScript implementation, tooling, and documentation work
+    - slug: wasm
+      description: WebAssembly implementation, tooling, and documentation work
 docTypes:
     - slug: design-doc
       description: Structured rationale and architecture notes
