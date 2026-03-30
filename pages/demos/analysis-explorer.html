@@ -1,0 +1,807 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pretext — Inside the Analysis Pipeline</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    color-scheme: light;
+    --page: #f5f1ea;
+    --panel: #fffdf8;
+    --ink: #201b18;
+    --muted: #6d645d;
+    --rule: #d8cec3;
+    --accent: #955f3b;
+    --accent2: #3b6e95;
+    --green: #3a7d44;
+    --red: #c44;
+    --seg-text: #e8d5c4;
+    --seg-space: #d4e5d4;
+    --seg-glue: #d4d4e8;
+    --seg-shy: #e8d4e8;
+    --seg-zwb: #e8e8d4;
+    --seg-hard: #f0c4c4;
+    --seg-tab: #c4e0f0;
+    --seg-pspace: #c4f0e0;
+  }
+  body {
+    margin: 0;
+    background: linear-gradient(180deg, #fbf7f0 0%, var(--page) 100%);
+    color: var(--ink);
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    line-height: 1.6;
+  }
+  .page {
+    width: min(760px, calc(100vw - 32px));
+    margin: 0 auto;
+    padding: 48px 0 80px;
+  }
+  .eyebrow {
+    margin: 0 0 8px;
+    font: 12px/1.2 "SF Mono", ui-monospace, monospace;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  h1 {
+    margin: 0 0 16px;
+    font: 700 38px/1.08 Georgia, "Times New Roman", serif;
+  }
+  .subtitle {
+    margin: 0 0 40px;
+    max-width: 58ch;
+    font-size: 18px;
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  h2 {
+    margin: 56px 0 12px;
+    font: 700 26px/1.15 Georgia, "Times New Roman", serif;
+    color: var(--ink);
+  }
+  h3 {
+    margin: 32px 0 8px;
+    font: 600 18px/1.3 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  p { margin: 0 0 16px; max-width: 62ch; }
+  code {
+    font: 14px/1.4 "SF Mono", ui-monospace, monospace;
+    background: rgba(0,0,0,0.05);
+    padding: 2px 5px;
+    border-radius: 3px;
+  }
+  pre {
+    margin: 0 0 16px;
+    padding: 16px;
+    background: #2b2520;
+    color: #e8dfd8;
+    border-radius: 10px;
+    overflow-x: auto;
+    font: 13px/1.5 "SF Mono", ui-monospace, monospace;
+  }
+  pre code { background: none; padding: 0; color: inherit; }
+
+  /* Demo panels */
+  .demo {
+    margin: 20px 0 28px;
+    padding: 20px;
+    border: 1px solid var(--rule);
+    border-radius: 16px;
+    background: var(--panel);
+    box-shadow: 0 12px 32px rgb(54 40 23 / 0.06);
+  }
+  .demo-label {
+    display: block;
+    margin: 0 0 12px;
+    font: 11px/1.2 "SF Mono", ui-monospace, monospace;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .demo textarea {
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--page);
+    color: var(--ink);
+    font: 15px/1.5 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    resize: vertical;
+  }
+  .demo textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+  /* Segment chips */
+  .seg-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    margin: 12px 0;
+    min-height: 32px;
+  }
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 7px;
+    border-radius: 5px;
+    font: 13px/1.3 "SF Mono", ui-monospace, monospace;
+    border: 1px solid rgba(0,0,0,0.08);
+    position: relative;
+    cursor: default;
+    transition: outline 100ms;
+  }
+  .seg:hover { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .seg.seg--selected { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .seg-kind {
+    position: absolute;
+    top: -8px;
+    left: 4px;
+    font-size: 8px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    background: var(--panel);
+    padding: 0 2px;
+    line-height: 1;
+  }
+  .seg--text { background: var(--seg-text); }
+  .seg--space { background: var(--seg-space); }
+  .seg--glue { background: var(--seg-glue); }
+  .seg--soft-hyphen { background: var(--seg-shy); }
+  .seg--zero-width-break { background: var(--seg-zwb); }
+  .seg--hard-break { background: var(--seg-hard); }
+  .seg--tab { background: var(--seg-tab); }
+  .seg--preserved-space { background: var(--seg-pspace); }
+
+  /* Stats row */
+  .stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin: 12px 0;
+  }
+  .stat {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .stat-value {
+    font: 600 20px/1 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: var(--accent);
+  }
+  .stat-label {
+    font: 11px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  /* Button */
+  .btn {
+    display: inline-block;
+    padding: 8px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--panel);
+    color: var(--ink);
+    font: 13px/1 "SF Mono", ui-monospace, monospace;
+    cursor: pointer;
+    transition: background 100ms;
+  }
+  .btn:hover { background: var(--page); }
+  .btn--accent { border-color: var(--accent); color: var(--accent); }
+  .btn--active { background: var(--accent); color: white; border-color: var(--accent); }
+  .btn--active:hover { background: #7a4e30; }
+
+  /* Callout */
+  .callout {
+    margin: 16px 0;
+    padding: 14px 18px;
+    border-left: 3px solid var(--accent);
+    background: rgba(149, 95, 59, 0.06);
+    border-radius: 0 8px 8px 0;
+  }
+  .callout p { margin: 0; }
+
+  /* Pipeline arrow */
+  .pipeline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 16px 0;
+  }
+  .pipeline-step {
+    padding: 8px 14px;
+    border-radius: 8px;
+    font: 600 13px/1.2 "SF Mono", ui-monospace, monospace;
+    white-space: nowrap;
+  }
+  .pipeline-arrow {
+    font-size: 18px;
+    color: var(--muted);
+  }
+  .pipeline-step--normalize { background: #f0e4d4; color: #7a5020; }
+  .pipeline-step--segment { background: #d4e0f0; color: #204070; }
+  .pipeline-step--split { background: #e8d5c4; color: #6b3a1a; }
+  .pipeline-step--merge { background: #d4e5d4; color: #1a4a2a; }
+  .pipeline-step--chunks { background: #d4d4e8; color: #2a2a5a; }
+  .pipeline-step--measure { background: #e8e8d4; color: #4a4a1a; }
+
+  /* Table of contents */
+  .toc {
+    margin: 0 0 40px;
+    padding: 20px 24px;
+    border: 1px solid var(--rule);
+    border-radius: 14px;
+    background: var(--panel);
+  }
+  .toc ol {
+    margin: 8px 0 0;
+    padding-left: 24px;
+    list-style: decimal;
+  }
+  .toc li {
+    margin: 4px 0;
+    line-height: 1.5;
+  }
+  .toc a {
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .toc a:hover { text-decoration: underline; }
+
+  /* Normalization diff */
+  .norm-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin: 12px 0;
+  }
+  .norm-panel {
+    padding: 14px;
+    border-radius: 10px;
+    border: 1px solid var(--rule);
+    background: var(--page);
+  }
+  .norm-panel h4 {
+    margin: 0 0 8px;
+    font: 600 13px/1.2 "SF Mono", ui-monospace, monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--accent);
+  }
+  .norm-text {
+    font: 14px/1.6 "SF Mono", ui-monospace, monospace;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .char-invisible {
+    background: rgba(196, 60, 60, 0.15);
+    border: 1px dashed rgba(196, 60, 60, 0.4);
+    border-radius: 2px;
+    padding: 0 2px;
+    color: var(--red);
+    font-size: 11px;
+  }
+  .char-collapsed {
+    background: rgba(196, 60, 60, 0.08);
+    text-decoration: line-through;
+    color: var(--muted);
+  }
+
+  /* Toggle row */
+  .toggle-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 12px 0;
+    align-items: center;
+  }
+  .toggle-row label {
+    font: 13px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+  }
+
+  /* Preset selector */
+  .preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 12px 0;
+  }
+
+  /* Stage stepper */
+  .stage-stepper {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 16px 0 8px;
+  }
+  .stage-btn {
+    padding: 6px 12px;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--panel);
+    color: var(--muted);
+    font: 12px/1 "SF Mono", ui-monospace, monospace;
+    cursor: pointer;
+    transition: all 100ms;
+  }
+  .stage-btn:hover { border-color: var(--accent); color: var(--ink); }
+  .stage-btn--active {
+    background: var(--accent);
+    color: white;
+    border-color: var(--accent);
+  }
+  .stage-label {
+    font: 12px/1.4 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    margin: 4px 0 12px;
+  }
+
+  /* Inspector table */
+  .inspector-table {
+    width: 100%;
+    border-collapse: collapse;
+    font: 12px/1.4 "SF Mono", ui-monospace, monospace;
+    margin: 12px 0;
+  }
+  .inspector-table th {
+    text-align: left;
+    padding: 6px 8px;
+    border-bottom: 2px solid var(--rule);
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .inspector-table td {
+    padding: 5px 8px;
+    border-bottom: 1px solid rgba(0,0,0,0.05);
+    vertical-align: top;
+  }
+  .inspector-table tr:hover td { background: rgba(149, 95, 59, 0.04); }
+  .inspector-table .kind-badge {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 10px;
+    text-transform: uppercase;
+  }
+
+  /* Chunk visualization */
+  .chunk-vis {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 12px 0;
+    align-items: stretch;
+  }
+  .chunk-box {
+    padding: 8px 10px;
+    border: 2px solid var(--accent2);
+    border-radius: 8px;
+    background: rgba(59, 110, 149, 0.06);
+    font: 11px/1.3 "SF Mono", ui-monospace, monospace;
+  }
+  .chunk-box-label {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--accent2);
+    margin-bottom: 4px;
+  }
+
+  /* Line render */
+  .line-render {
+    position: relative;
+    margin: 12px 0;
+    border-left: 2px solid var(--accent);
+    overflow: hidden;
+    transition: width 200ms ease;
+  }
+  .line-render-line {
+    padding: 0 8px;
+    white-space: pre;
+    overflow: hidden;
+  }
+  .line-render-width-marker {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--accent);
+    opacity: 0.3;
+  }
+
+  /* Slider controls */
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 12px 0;
+  }
+  .slider-row label {
+    font: 13px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    white-space: nowrap;
+    min-width: 70px;
+  }
+  .slider-row input[type="range"] { flex: 1; }
+  .slider-row .val {
+    font: 13px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--ink);
+    min-width: 54px;
+    text-align: right;
+  }
+
+  /* Width bars */
+  .width-bars {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    margin: 12px 0;
+    align-items: flex-end;
+  }
+  .width-bar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+  }
+  .width-bar-fill {
+    border-radius: 3px 3px 0 0;
+    min-width: 12px;
+    transition: height 200ms ease;
+  }
+  .width-bar-label {
+    font: 9px/1 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    max-width: 40px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: center;
+  }
+
+  /* Merge diff */
+  .merge-diff {
+    margin: 12px 0;
+  }
+  .merge-diff-label {
+    font: 11px/1 "SF Mono", ui-monospace, monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+
+  @media (max-width: 640px) {
+    .page { width: min(100vw - 20px, 760px); padding-top: 28px; }
+    h1 { font-size: 28px; }
+    .norm-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <main class="page">
+    <p class="eyebrow">Pretext Deep Dive</p>
+    <h1>Inside the Analysis Pipeline</h1>
+    <p class="subtitle">
+      How <code>analysis.ts</code> transforms raw text into a semantic segment
+      stream — the representation that makes fast, accurate line breaking
+      possible without touching the DOM.
+    </p>
+
+    <nav class="toc">
+      <strong>Contents</strong>
+      <ol>
+        <li><a href="#why">Why Analyze Before Measuring?</a></li>
+        <li><a href="#normalize">Whitespace Normalization</a></li>
+        <li><a href="#pipeline">The Segmentation Pipeline</a></li>
+        <li><a href="#breakkind">Break Kinds: Eight Semantic Types</a></li>
+        <li><a href="#merges">Merge Passes: Recovering Browser Semantics</a></li>
+        <li><a href="#gallery">Merge Gallery: Multilingual Examples</a></li>
+        <li><a href="#inspector">The Analysis Object</a></li>
+        <li><a href="#bridge">Bridge to Measurement</a></li>
+      </ol>
+    </nav>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="why">1. Why Analyze Before Measuring?</h2>
+    <p>
+      Pretext splits its work into two phases: <code>prepare()</code> does
+      one-time text analysis and canvas measurement, while <code>layout()</code>
+      does pure arithmetic on cached widths. The analysis phase is the key to
+      making the second phase fast.
+    </p>
+    <p>
+      <code>analysis.ts</code> converts a plain string into a stream of
+      semantically meaningful segments. Each segment carries a <em>break kind</em>
+      that tells the line breaker exactly how to handle it. This front-loading
+      means <code>layout()</code> never needs to re-parse text, call the DOM,
+      or inspect Unicode properties at resize time.
+    </p>
+
+    <div class="pipeline">
+      <span class="pipeline-step pipeline-step--normalize">normalize</span>
+      <span class="pipeline-arrow">→</span>
+      <span class="pipeline-step pipeline-step--segment">Intl.Segmenter</span>
+      <span class="pipeline-arrow">→</span>
+      <span class="pipeline-step pipeline-step--split">break-kind split</span>
+      <span class="pipeline-arrow">→</span>
+      <span class="pipeline-step pipeline-step--merge">merge passes</span>
+      <span class="pipeline-arrow">→</span>
+      <span class="pipeline-step pipeline-step--chunks">compile chunks</span>
+      <span class="pipeline-arrow">→</span>
+      <span class="pipeline-step pipeline-step--measure">measure</span>
+    </div>
+
+    <div class="callout">
+      <p>
+        <strong>Key insight:</strong> Most correctness fixes in Pretext live in
+        the analysis phase, not in the line breaker. Script-specific rules —
+        Arabic punctuation glue, CJK kinsoku, Myanmar medial glue, URL grouping —
+        are all preprocessing decisions that happen before any width is measured.
+      </p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="normalize">2. Whitespace Normalization</h2>
+    <p>
+      The first decision is how to handle whitespace. In <code>normal</code>
+      mode, runs of spaces, tabs, and newlines collapse to a single space,
+      and leading/trailing spaces are trimmed — matching CSS
+      <code>white-space: normal</code>. In <code>pre-wrap</code> mode,
+      ordinary spaces, tabs, and hard breaks are preserved.
+    </p>
+    <p>
+      Type text below and toggle between modes to see what survives
+      normalization. The invisible character reveal shows exactly what changes.
+    </p>
+
+    <div class="demo" id="demo-normalize">
+      <span class="demo-label">Whitespace normalization</span>
+      <textarea id="norm-input" rows="3">  Hello,   world!&#10;&#9;Tabs and   multiple   spaces.&#10;And a new line.</textarea>
+      <div class="toggle-row">
+        <button class="btn btn--accent btn--active" id="norm-mode-normal">normal</button>
+        <button class="btn" id="norm-mode-prewrap">pre-wrap</button>
+        <label style="margin-left:12px">
+          <input type="checkbox" id="norm-reveal" checked> reveal invisible chars
+        </label>
+      </div>
+      <div class="norm-grid" id="norm-output">
+        <div class="norm-panel">
+          <h4>Input</h4>
+          <div class="norm-text" id="norm-raw"></div>
+        </div>
+        <div class="norm-panel">
+          <h4>Normalized</h4>
+          <div class="norm-text" id="norm-result"></div>
+        </div>
+      </div>
+      <div class="stats" id="norm-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="pipeline">3. The Segmentation Pipeline</h2>
+    <p>
+      After normalization, the text goes through <code>Intl.Segmenter</code>
+      (word-level), then each segment is further split by break-kind characters.
+      Finally, a series of targeted merge passes recover browser-like semantics
+      that naive segmentation would miss.
+    </p>
+    <p>
+      The stepper below lets you walk through each stage. Watch how the segment
+      stream evolves from raw segmenter output to the final analysis result.
+    </p>
+
+    <div class="demo" id="demo-pipeline">
+      <span class="demo-label">Pipeline stepper</span>
+      <textarea id="pipeline-input" rows="2">Hello, world! The quick fox trans&#xAD;atlantic &#x1F680; and a non&#xA0;breaking space.</textarea>
+      <div class="toggle-row">
+        <button class="btn btn--accent btn--active" id="pipe-mode-normal">normal</button>
+        <button class="btn" id="pipe-mode-prewrap">pre-wrap</button>
+      </div>
+      <div class="stage-stepper" id="pipeline-stages"></div>
+      <div class="stage-label" id="pipeline-stage-desc"></div>
+      <div class="seg-row" id="pipeline-segments"></div>
+      <div class="stats" id="pipeline-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="breakkind">4. Break Kinds: Eight Semantic Types</h2>
+    <p>
+      Every segment in the analysis output carries one of eight break kinds.
+      These tell the line breaker whether a segment is paintable content, a
+      breakable space, a non-breaking glue run, or a special control point.
+    </p>
+    <div style="display:flex; flex-wrap:wrap; gap:6px; margin:12px 0">
+      <span class="seg seg--text" style="font-size:12px"><span class="seg-kind">text</span>paintable content</span>
+      <span class="seg seg--space" style="font-size:12px"><span class="seg-kind">space</span>collapsible break</span>
+      <span class="seg seg--preserved-space" style="font-size:12px"><span class="seg-kind">preserved-space</span>visible space</span>
+      <span class="seg seg--tab" style="font-size:12px"><span class="seg-kind">tab</span>tab stop</span>
+      <span class="seg seg--glue" style="font-size:12px"><span class="seg-kind">glue</span>non-breaking</span>
+      <span class="seg seg--zero-width-break" style="font-size:12px"><span class="seg-kind">zero-width-break</span>invisible break</span>
+      <span class="seg seg--soft-hyphen" style="font-size:12px"><span class="seg-kind">soft-hyphen</span>discretionary</span>
+      <span class="seg seg--hard-break" style="font-size:12px"><span class="seg-kind">hard-break</span>forced break</span>
+    </div>
+    <p>
+      Not all spaces are the same. An ordinary space is a break opportunity
+      with no visible width at the end of a line. A non-breaking space
+      (<code>NBSP</code>) prevents wrapping and paints. A zero-width break
+      opportunity (<code>ZWSP</code>) allows wrapping but has no width at all.
+    </p>
+    <p>
+      Type text with special characters below to see how they get classified.
+      Try <code>NBSP</code> (option+space on macOS), soft hyphens, or
+      <code>ZWSP</code>.
+    </p>
+
+    <div class="demo" id="demo-breakkind">
+      <span class="demo-label">Break kind classifier</span>
+      <textarea id="breakkind-input" rows="2">foo&#xA0;bar baz&#x200B;qux trans&#xAD;port&#10;new line</textarea>
+      <div class="toggle-row">
+        <button class="btn btn--accent btn--active" id="bk-mode-normal">normal</button>
+        <button class="btn" id="bk-mode-prewrap">pre-wrap</button>
+      </div>
+      <div class="seg-row" id="breakkind-segments"></div>
+      <div class="stats" id="breakkind-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="merges">5. Merge Passes: Recovering Browser Semantics</h2>
+    <p>
+      <code>Intl.Segmenter</code> is the starting point, not the final answer.
+      It provides word-like boundaries, but its output often splits text at
+      places where the browser would keep things together. The merge passes
+      are a series of targeted, evidence-driven local rules that fix these
+      cases.
+    </p>
+    <p>
+      The passes fall into four families:
+    </p>
+    <h3>Punctuation attachment</h3>
+    <p>
+      Left-sticky punctuation (<code>.</code> <code>,</code> <code>!</code>
+      <code>?</code> <code>)</code> etc.) merges into the preceding word.
+      Repeated punctuation runs (<code>...</code>, <code>!!!</code>) stay
+      together. Hyphens attach to preceding word-like segments.
+    </p>
+    <h3>Script-specific context</h3>
+    <p>
+      CJK closing-quote carry, line-start-prohibited kinsoku followers,
+      Myanmar medial glue, Arabic no-space punctuation clusters, and Arabic
+      punctuation-plus-mark behavior all get resolved here.
+    </p>
+    <h3>Product-shaped runs</h3>
+    <p>
+      URLs, query strings, numeric/time expressions (<code>7:00-9:00</code>),
+      ASCII punctuation chains, and escaped quote clusters are recognized and
+      kept as meaningful units.
+    </p>
+    <h3>Non-breaking glue</h3>
+    <p>
+      <code>NBSP</code>-connected text runs merge into single unbreakable
+      units that still paint as visible content.
+    </p>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="gallery">6. Merge Gallery: Multilingual Examples</h2>
+    <p>
+      Select a preset to see how the merge passes transform specific text
+      patterns. Each example shows the before (raw segmentation) and after
+      (final analysis) states side by side.
+    </p>
+
+    <div class="demo" id="demo-gallery">
+      <span class="demo-label">Merge-pass gallery</span>
+      <div class="preset-row" id="gallery-presets"></div>
+      <textarea id="gallery-input" rows="2"></textarea>
+      <div class="merge-diff" id="gallery-before">
+        <div class="merge-diff-label">Before merge passes</div>
+        <div class="seg-row" id="gallery-before-segs"></div>
+      </div>
+      <div class="merge-diff" id="gallery-after">
+        <div class="merge-diff-label">After merge passes (final)</div>
+        <div class="seg-row" id="gallery-after-segs"></div>
+      </div>
+      <div class="stats" id="gallery-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="inspector">7. The Analysis Object</h2>
+    <p>
+      The final output of <code>analyzeText()</code> is a <code>TextAnalysis</code>
+      object: a set of parallel arrays plus normalized source text. This is the
+      representation that <code>measurement.ts</code> receives to measure each
+      segment and build the prepared state for <code>layout()</code>.
+    </p>
+
+    <div class="demo" id="demo-inspector">
+      <span class="demo-label">Analysis object inspector</span>
+      <textarea id="inspector-input" rows="2">Hello, world!&#10;foo&#xA0;bar trans&#xAD;atlantic</textarea>
+      <div class="toggle-row">
+        <button class="btn btn--accent btn--active" id="insp-mode-normal">normal</button>
+        <button class="btn" id="insp-mode-prewrap">pre-wrap</button>
+      </div>
+      <h3 style="margin-top:16px">Segments</h3>
+      <div class="seg-row" id="inspector-segments"></div>
+      <h3>Parallel Arrays</h3>
+      <div style="overflow-x:auto">
+        <table class="inspector-table" id="inspector-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>text</th>
+              <th>kind</th>
+              <th>wordLike</th>
+              <th>start</th>
+            </tr>
+          </thead>
+          <tbody id="inspector-tbody"></tbody>
+        </table>
+      </div>
+      <h3>Chunks</h3>
+      <div class="chunk-vis" id="inspector-chunks"></div>
+      <div class="stats" id="inspector-stats"></div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <h2 id="bridge">8. Bridge to Measurement</h2>
+    <p>
+      The analysis object is the input to <code>measurement.ts</code>, which
+      measures each segment's width using <code>canvas.measureText()</code>.
+      These measured widths, combined with break kinds and chunk boundaries,
+      form the prepared state that <code>layout()</code> walks with pure
+      arithmetic on every resize.
+    </p>
+    <p>
+      The bars below show the measured width of each final segment. Drag the
+      width slider to see how the analysis feeds into line breaking.
+    </p>
+
+    <div class="demo" id="demo-bridge">
+      <span class="demo-label">Analysis → measurement → layout</span>
+      <textarea id="bridge-input" rows="2">The quick brown fox jumps over the lazy dog. AGI &#x6625;&#x5929;&#x5230;&#x4E86;. &#x0628;&#x062F;&#x0623;&#x062A; &#x0627;&#x0644;&#x0631;&#x062D;&#x0644;&#x0629; &#x1F680;</textarea>
+      <div class="slider-row">
+        <label for="bridge-width">width</label>
+        <input type="range" id="bridge-width" min="40" max="700" value="320">
+        <span class="val" id="bridge-width-val">320px</span>
+      </div>
+      <h3 style="margin-top:12px">Segment widths</h3>
+      <div class="width-bars" id="bridge-bars"></div>
+      <h3>Line output</h3>
+      <div class="line-render" id="bridge-render"></div>
+      <div class="stats" id="bridge-stats"></div>
+    </div>
+
+    <div class="callout">
+      <p>
+        <strong>The full story:</strong> <code>analysis.ts</code> transforms
+        general-purpose text into a layout-oriented intermediate representation.
+        The key architectural bet is that this careful front-loading makes the
+        resize hot path — <code>layout()</code> — fast enough to call on every
+        frame for hundreds of text blocks without DOM involvement.
+      </p>
+    </div>
+
+    <h2 style="margin-top:56px">Further Reading</h2>
+    <p>
+      <a href="/demos/explorer" style="color:var(--accent)">Explorer</a> — the
+      full interactive tour of Pretext's algorithms, from segmentation through
+      line breaking to shrink wrap.
+    </p>
+    <p>
+      <a href="/demos/index" style="color:var(--accent)">&larr; Back to demos</a>
+    </p>
+  </main>
+
+  <script type="module" src="./analysis-explorer.ts"></script>
+</body>
+</html>
