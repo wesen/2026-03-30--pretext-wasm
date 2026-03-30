@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pretext Wasm Explorer</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    color-scheme: light;
+    --page: #f5f1ea;
+    --panel: #fffdf8;
+    --ink: #201b18;
+    --muted: #6d645d;
+    --rule: #d8cec3;
+    --accent: #955f3b;
+    --accent2: #3b6e95;
+    --green: #3a7d44;
+    --red: #c44;
+    --amber: #c58b1d;
+  }
+  body {
+    margin: 0;
+    background: linear-gradient(180deg, #fbf7f0 0%, var(--page) 100%);
+    color: var(--ink);
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    line-height: 1.6;
+  }
+  .page {
+    width: min(960px, calc(100vw - 32px));
+    margin: 0 auto;
+    padding: 36px 0 72px;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .backlink {
+    color: var(--accent);
+    text-decoration: none;
+    font: 600 14px/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  .eyebrow {
+    margin: 0 0 8px;
+    font: 12px/1.2 "SF Mono", ui-monospace, monospace;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  h1 {
+    margin: 0 0 12px;
+    font: 700 38px/1.08 Georgia, "Times New Roman", serif;
+  }
+  .subtitle {
+    margin: 0;
+    max-width: 66ch;
+    font-size: 18px;
+    color: var(--muted);
+  }
+  .hero-note {
+    margin-top: 18px;
+    padding: 14px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--panel) 92%, white 8%);
+    color: var(--muted);
+  }
+  section {
+    margin-top: 38px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font: 700 28px/1.12 Georgia, "Times New Roman", serif;
+  }
+  p {
+    margin: 0 0 14px;
+  }
+  .panel {
+    border: 1px solid var(--rule);
+    border-radius: 22px;
+    background: color-mix(in srgb, var(--panel) 94%, white 6%);
+    box-shadow: 0 18px 40px rgb(54 40 23 / 0.08);
+    padding: 18px;
+  }
+  .stack > * + * {
+    margin-top: 16px;
+  }
+  .controls {
+    display: grid;
+    gap: 14px;
+  }
+  textarea {
+    width: 100%;
+    min-height: 140px;
+    resize: vertical;
+    border: 1px solid var(--rule);
+    border-radius: 16px;
+    padding: 14px;
+    background: white;
+    color: var(--ink);
+    font: 15px/1.55 "SF Mono", ui-monospace, monospace;
+  }
+  label {
+    display: block;
+    font: 600 14px/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    margin-bottom: 8px;
+  }
+  input[type="range"] {
+    width: 100%;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--rule);
+    background: white;
+    font: 600 13px/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  .pill--match { color: var(--green); border-color: color-mix(in srgb, var(--green) 36%, var(--rule) 64%); }
+  .pill--warn { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 36%, var(--rule) 64%); }
+  .pill--error { color: var(--red); border-color: color-mix(in srgb, var(--red) 36%, var(--rule) 64%); }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: 10px;
+  }
+  .stat {
+    border: 1px solid var(--rule);
+    border-radius: 16px;
+    background: white;
+    padding: 12px;
+    min-height: 76px;
+  }
+  .stat-value {
+    display: block;
+    font: 700 24px/1.05 Georgia, "Times New Roman", serif;
+  }
+  .stat-label {
+    display: block;
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .compare-card {
+    border: 1px solid var(--rule);
+    border-radius: 18px;
+    background: white;
+    padding: 14px;
+  }
+  .compare-card h3 {
+    margin: 0 0 10px;
+    font: 600 18px/1.25 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  .preview-shell {
+    border: 1px dashed var(--rule);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--panel) 92%, white 8%);
+    padding: 14px;
+    min-height: 120px;
+  }
+  .preview-block {
+    background: white;
+    padding: 0;
+    margin: 0;
+    overflow-wrap: break-word;
+    word-break: normal;
+    white-space: normal;
+  }
+  .line-list {
+    display: grid;
+    gap: 8px;
+  }
+  .line-row {
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    background: color-mix(in srgb, white 90%, var(--panel) 10%);
+    padding: 10px 12px;
+  }
+  .line-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font: 12px/1.2 "SF Mono", ui-monospace, monospace;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .line-text {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font: 15px/1.45 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+  }
+  .btn {
+    appearance: none;
+    border: 0;
+    border-radius: 999px;
+    padding: 11px 16px;
+    background: var(--accent);
+    color: white;
+    font: 600 14px/1 "Helvetica Neue", Helvetica, Arial, sans-serif;
+    cursor: pointer;
+  }
+  .btn[disabled] {
+    opacity: 0.6;
+    cursor: wait;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .perf-groups {
+    display: grid;
+    gap: 22px;
+  }
+  .perf-title {
+    margin: 0 0 10px;
+    font: 600 17px/1.3 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  .perf-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 14px;
+    min-height: 190px;
+    padding: 10px 2px 0;
+  }
+  .perf-bar {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .perf-bar-fill {
+    width: min(76px, 100%);
+    min-height: 4px;
+    border-radius: 14px 14px 0 0;
+    background: var(--accent2);
+    transition: height 180ms ease;
+  }
+  .perf-bar-val {
+    font: 600 13px/1.2 "SF Mono", ui-monospace, monospace;
+  }
+  .perf-bar-label {
+    text-align: center;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .code-note {
+    margin-top: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--rule);
+    border-radius: 14px;
+    background: white;
+    font: 13px/1.5 "SF Mono", ui-monospace, monospace;
+    white-space: pre-wrap;
+    color: var(--muted);
+  }
+  @media (max-width: 760px) {
+    .page {
+      width: min(100vw - 20px, 960px);
+      padding-top: 24px;
+    }
+    h1 {
+      font-size: 32px;
+    }
+    .compare-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+</head>
+<body>
+  <main class="page">
+    <div class="topbar">
+      <a class="backlink" href="/demos">← All demos</a>
+      <span class="pill" id="wasm-status">Loading wasm…</span>
+    </div>
+
+    <p class="eyebrow">Pretext · Wasm</p>
+    <h1>AssemblyScript / Wasm explorer</h1>
+    <p class="subtitle">
+      This page keeps <code>prepare()</code> in JavaScript, then uploads the prepared numeric state to WebAssembly and runs the line-count hot path there. The comparison below shows parity and cost against the existing JavaScript path and against DOM measurement.
+    </p>
+    <div class="hero-note">
+      The current wasm port targets the arithmetic layout core after preparation. It does not replace <code>Intl.Segmenter</code>, canvas measurement, or the rich line-materialization APIs.
+    </div>
+
+    <section>
+      <h2>1. Interactive parity check</h2>
+      <p class="muted">
+        Change the text and width. The page recomputes the prepared state, uploads it to wasm, then compares JavaScript layout, wasm layout, and a live DOM block.
+      </p>
+      <div class="panel stack">
+        <div class="controls">
+          <div>
+            <label for="explorer-input">Input text</label>
+            <textarea id="explorer-input">Pretext keeps text preparation in JavaScript, where Intl.Segmenter and canvas measurement already live, then moves the cached numeric layout walk into WebAssembly. That means the resize hot path can run as pure line-count arithmetic over typed arrays. The demo below compares the wasm line counter to the existing JavaScript implementation and to a live DOM block at the same width.</textarea>
+          </div>
+          <div>
+            <label for="explorer-width">Max width: <span id="explorer-width-val">320px</span></label>
+            <input id="explorer-width" type="range" min="120" max="620" step="1" value="320">
+          </div>
+        </div>
+
+        <div class="row" id="parity-pills"></div>
+        <div class="stats" id="explorer-stats"></div>
+
+        <div class="compare-grid">
+          <div class="compare-card">
+            <h3>DOM preview</h3>
+            <div class="preview-shell">
+              <div class="preview-block" id="dom-preview"></div>
+            </div>
+          </div>
+          <div class="compare-card">
+            <h3>JavaScript line materialization</h3>
+            <div class="line-list" id="line-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>2. Benchmark</h2>
+      <p class="muted">
+        The benchmark separates one-time work from the repeated resize path. Uploading prepared data to wasm is a one-time extra cost; after that, the wasm counter can run the same prepared state repeatedly across many widths.
+      </p>
+      <div class="panel stack">
+        <div class="toolbar">
+          <button class="btn" id="benchmark-run">Run benchmark</button>
+          <span class="muted" id="benchmark-status">Ready.</span>
+        </div>
+
+        <div class="perf-groups">
+          <div>
+            <h3 class="perf-title">One-time work</h3>
+            <div class="perf-bars">
+              <div class="perf-bar">
+                <div class="perf-bar-fill" id="prep-bar-js" style="height:0;background:var(--accent2)"></div>
+                <span class="perf-bar-val" id="prep-val-js">—</span>
+                <span class="perf-bar-label">prepare()</span>
+              </div>
+              <div class="perf-bar">
+                <div class="perf-bar-fill" id="prep-bar-wasm" style="height:0;background:var(--amber)"></div>
+                <span class="perf-bar-val" id="prep-val-wasm">—</span>
+                <span class="perf-bar-label">wasm upload</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <h3 class="perf-title">Repeated resize path</h3>
+            <div class="perf-bars">
+              <div class="perf-bar">
+                <div class="perf-bar-fill" id="layout-bar-dom-interleaved" style="height:0;background:var(--red)"></div>
+                <span class="perf-bar-val" id="layout-val-dom-interleaved">—</span>
+                <span class="perf-bar-label">DOM interleaved</span>
+              </div>
+              <div class="perf-bar">
+                <div class="perf-bar-fill" id="layout-bar-dom-batch" style="height:0;background:#d4a030"></div>
+                <span class="perf-bar-val" id="layout-val-dom-batch">—</span>
+                <span class="perf-bar-label">DOM batch</span>
+              </div>
+              <div class="perf-bar">
+                <div class="perf-bar-fill" id="layout-bar-js" style="height:0;background:var(--green)"></div>
+                <span class="perf-bar-val" id="layout-val-js">—</span>
+                <span class="perf-bar-label">JS layout batch</span>
+              </div>
+              <div class="perf-bar">
+                <div class="perf-bar-fill" id="layout-bar-wasm" style="height:0;background:var(--accent)"></div>
+                <span class="perf-bar-val" id="layout-val-wasm">—</span>
+                <span class="perf-bar-label">wasm batch</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stats" id="benchmark-stats"></div>
+        <div class="code-note" id="benchmark-note">The benchmark will also verify that JavaScript and wasm return the same accumulated line-count sum across the sampled corpus.</div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./explorer-wasm.ts"></script>
+</body>
+</html>
